@@ -1,16 +1,17 @@
 /* 自定义 OpenAI 兼容接口（DeepSeek / 智谱 / Moonshot / 通义 / 本地 Ollama …） */
+import { fetchWithTimeout } from '../../shared/async';
 import type { Provider } from './types';
 
 export const openaiProvider: Provider = {
   id: 'openai',
-  async translate(ctx, settings, onPartial) {
+  async translate(ctx, settings, onPartial, signal) {
     const cfg = settings.openai || {};
     const base = String(cfg.baseUrl || '').replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
     const model = cfg.model || 'deepseek-chat';
     if (!base) throw new Error('OPENAI_NO_BASEURL');
     if (!cfg.apiKey) throw new Error('OPENAI_NO_KEY');
 
-    const res = await fetch(base + '/chat/completions', {
+    const res = await fetchWithTimeout(base + '/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -25,7 +26,7 @@ export const openaiProvider: Provider = {
           { role: 'user', content: ctx.prompt },
         ],
       }),
-    });
+    }, signal);
 
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {

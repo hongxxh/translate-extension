@@ -33,9 +33,9 @@ export default async function (t) {
 
   const optInfo = await opt.evaluate(() => {
     const ids = ['provider', 'targetLang', 'trigger', 'azKey', 'azRegion', 'ggKey', 'lbBase',
-      'lbKey', 'deeplKey', 'sentProvider', 'sentMode', 'sentPerSentence', 'sentDict',
+      'lbKey', 'deeplKey', 'wbBase', 'sentProvider', 'sentMode', 'sentPerSentence', 'sentDict',
       'src-youdao', 'src-collins', 'src-sentences', 'src-wiktionary', 'src-freedict', 'src-ydsimple',
-      'azureCard', 'googleCard', 'libreCard', 'deeplCard', 'openaiCard'];
+      'azureCard', 'googleCard', 'libreCard', 'deeplCard', 'openaiCard', 'workbuddyCard'];
     const missing = ids.filter((i) => !document.getElementById(i));
     return {
       missing,
@@ -49,16 +49,16 @@ export default async function (t) {
     };
   });
   expect.equal(optInfo.missing.length, 0, '设置页缺少控件：' + optInfo.missing.join(', '));
-  expect.equal(optInfo.providers.length, 7, '通道下拉 7 项：' + optInfo.providers.join('/'));
+  expect.equal(optInfo.providers.length, 8, '通道下拉 8 项：' + optInfo.providers.join('/'));
   expect.truthy(optInfo.providers.indexOf('azure') >= 0
     && optInfo.providers.indexOf('google') >= 0
     && optInfo.providers.indexOf('libre') >= 0, '主通道含 azure / google / libre');
   expect.equal(optInfo.providers.indexOf('tencent'), -1, '腾讯混元已移除');
-  expect.equal(optInfo.cmpPick.length, 7, '并列勾选 7 项：' + optInfo.cmpPick.join('/'));
+  expect.equal(optInfo.cmpPick.length, 8, '并列勾选 8 项：' + optInfo.cmpPick.join('/'));
   expect.truthy(optInfo.cmpPick.indexOf('libre') >= 0, 'LibreTranslate 可勾进并排');
-  expect.equal(optInfo.providers.indexOf('workbuddy'), -1, 'workbuddy 已移除');
+  expect.truthy(optInfo.providers.indexOf('workbuddy') >= 0, 'WorkBuddy 本机桥接通道在列');
   expect.equal(optInfo.hasBing, false, '必应词典勾选项已移除');
-  expect.equal(optInfo.hasWb, false, 'WorkBuddy 凭据卡片已移除');
+  expect.equal(optInfo.hasWb, false, '旧版 WorkBuddy 凭据卡片（wbCard/clientId）已移除');
   log('卡片显隐：' + optInfo.cards.join(' '));
 
   /* ---- 弹窗 ---- */
@@ -72,7 +72,7 @@ export default async function (t) {
     note: document.getElementById('authNote').textContent.trim(),
     box: document.getElementById('authBox').textContent.trim(),
   }));
-  expect.equal(popInfo.providers.length, 7, '弹窗通道 7 项：' + popInfo.providers.join('/'));
+  expect.equal(popInfo.providers.length, 8, '弹窗通道 8 项：' + popInfo.providers.join('/'));
   expect.equal(popInfo.providers.indexOf('tencent'), -1, '弹窗里腾讯混元已移除');
   expect.equal(popInfo.hasBing, false, '弹窗里也没有必应勾选项');
   expect.truthy(popInfo.box.length > 0, '授权区有内容：' + popInfo.box);

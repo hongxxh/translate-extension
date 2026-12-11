@@ -1,5 +1,6 @@
 /* 翻译业务层：决定「用什么通道、什么目标语言、要不要逐句」，
    并负责缓存 → 调用 → 兜底 → 清洗 → 回写缓存。 */
+import { isStopError, throwIfStopped } from '../shared/async';
 import { cacheGet, cacheSet, cacheKey } from '../shared/storage/cache';
 import { getSettings } from '../shared/storage/settings';
 import {
@@ -19,7 +20,7 @@ import type {
   TranslateRequest,
   TranslateResult,
 } from '../shared/types';
-import { isParallelAllowed, runProvider } from './providers/index';
+import { PROVIDERS, isParallelAllowed, runProvider } from './providers/index';
 import type { PartialFn } from './providers/types';
 
 export interface AiOptions {
@@ -27,6 +28,8 @@ export interface AiOptions {
   fallback?: boolean;
   /** true = 不产生逐句对照对（并列模式） */
   noPairs?: boolean;
+  /** 面板关闭、重新发起或总超时都会中止整个调用链 */
+  signal?: AbortSignal;
 }
 
 export type ChannelEvent =
@@ -50,9 +53,12 @@ export async function runOnce(
   onPartial: PartialFn,
   settings: Settings,
   allowFallback: boolean,
+  signal?: AbortSignal,
 ): Promise<TranslateResult> {
+  throwIfStopped(signal);
   const key = cacheKey(provider, ctx.targetLang, ctx.kind, ctx.text);
   const hit = await cacheGet(key);
+  throwIfStopped(signal);
   if (hit) {
     if (onPartial) onPartial(hit);
     return { text: hit, cached: true };
@@ -60,15 +66,21 @@ export async function runOnce(
 
   let raw: string;
   try {
-    raw = await runProvider(provider, ctx, onPartial, settings);
+    raw = await runProvider(provider, ctx, onPartial, settings, signal);
   } catch (err) {
+    // 超时/取消是终止条件，绝不能再启动免费通道形成第二轮请求
+    if (isStopError(err) || (signal && signal.aborted)) {
+      throwIfStopped(signal);
+      throw err;
+    }
     if (allowFallback && provider !== 'free-mt') {
-      raw = await runProvider('free-mt', ctx, null, settings);
+      raw = await runProvider('free-mt', ctx, null, settings, signal);
     } else {
       throw err;
     }
   }
 
+  throwIfStopped(signal);
   const out = cleanOutput(raw);
   if (!out) throw new Error('EMPTY_RESULT');
   await cacheSet(key, out, settings.cacheDays);
@@ -82,6 +94,8 @@ export async function aiTranslate(
 ): Promise<TranslateResult> {
   const settings = await getSettings();
   if (!settings.aiEnabled) throw new Error('AI_DISABLED');
+  const signal = opts && opts.signal;
+  throwIfStopped(signal);
 
   const src = String(req.text || '').trim();
   if (!src) throw new Error('EMPTY_QUERY');
@@ -90,9 +104,11 @@ export async function aiTranslate(
   const lang = effectiveTargetLang(src, req.targetLang || settings.targetLang);
   const sOpt = settings.sentence;
 
-  // 句子可以单独指定通道：比如单词用本地模型、长句走 DeepL
+  // 句子可以单独指定通道：比如单词用本地模型、长句走 DeepL。
+  // 只在「调用方没有明确指定通道」时生效——并列对照每列有自己的通道，
+  // 不能被句子专用通道整体覆盖，否则所有列都会变成同一个通道的结果。
   let useProvider = req.provider || settings.provider || 'chrome-ai';
-  if (kind === 'sentence' && sOpt.provider && sOpt.provider !== 'follow') {
+  if (!req.provider && kind === 'sentence' && sOpt.provider && sOpt.provider !== 'follow') {
     useProvider = sOpt.provider;
   }
 
@@ -109,12 +125,33 @@ export async function aiTranslate(
   if (wantPairs) {
     const sentences = splitSentences(src).slice(0, 24);
     if (sentences.length >= 2) {
+      // 通道若支持批量（如 workbuddy 一次 CLI 调用整段逐行翻），优先批量；
+      // 批量失败或行数不齐（返回 null）则回落逐句请求。
+      const impl = PROVIDERS[useProvider];
+      if (impl && impl.translateMany) {
+        try {
+          const outs = await impl.translateMany(sentences, lang, settings, signal);
+          if (outs && outs.length === sentences.length) {
+            const pairs: SentencePair[] = sentences.map((s, i) => ({ src: s, dst: cleanOutput(outs[i] || '') }));
+            const joined = pairs.map((p) => p.dst).filter(Boolean).join('\n');
+            if (onPartial) onPartial(joined);
+            return { text: joined, pairs, cached: false };
+          }
+        } catch (err) {
+          // 普通批量失败可逐句重试；超时/取消必须立即停止，不能再放大成 N 次请求
+          if (isStopError(err) || (signal && signal.aborted)) {
+            throwIfStopped(signal);
+            throw err;
+          }
+        }
+      }
       const done = await mapLimit(sentences, 4, (one) => runOnce(
         useProvider,
         ctxOf(one, lang, 'sentence'),
         null,
         settings,
         allowFallback,
+        signal,
       ));
       const pairs: SentencePair[] = sentences.map((s, i) => ({ src: s, dst: (done[i] && done[i].text) || '' }));
       const joined = pairs.map((p) => p.dst).filter(Boolean).join('\n');
@@ -123,7 +160,7 @@ export async function aiTranslate(
     }
   }
 
-  const res = await runOnce(useProvider, ctx, onPartial ?? null, settings, allowFallback);
+  const res = await runOnce(useProvider, ctx, onPartial ?? null, settings, allowFallback, signal);
   // 「原文 + 译文」模式也把原文带回去，面板直接分段渲染
   if (kind === 'sentence' && sOpt.mode === 'source') {
     res.pairs = [{ src, dst: res.text }];
@@ -137,23 +174,25 @@ export async function aiTranslate(
 export async function aiTranslateParallel(
   req: TranslateRequest,
   onChannel: (ev: ChannelEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const settings = await getSettings();
   if (!settings.aiEnabled) throw new Error('AI_DISABLED');
+  throwIfStopped(signal);
 
   const src = String(req.text || '').trim();
   if (!src) throw new Error('EMPTY_QUERY');
 
+  // 不截断列数：面板按勾选数画列，这里截断会出现永远转圈的列
   const list = (Array.isArray(req.providers) ? req.providers : [])
-    .filter((p) => isParallelAllowed(p))
-    .slice(0, 4);
+    .filter((p) => isParallelAllowed(p));
 
   await Promise.all(list.map(async (p, i) => {
     try {
       const res = await aiTranslate(
         { text: src, targetLang: req.targetLang, provider: p },
         (t) => onChannel({ index: i, provider: p, phase: 'partial', text: t }),
-        { fallback: false, noPairs: true },
+        { fallback: false, noPairs: true, signal },
       );
       onChannel({ index: i, provider: p, phase: 'done', text: res.text, cached: res.cached });
     } catch (e) {

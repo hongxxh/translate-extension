@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   azure: { apiKey: '', region: '' },
   google: { apiKey: '' },
   libre: { baseUrl: 'https://libretranslate.com', apiKey: '' },
+  workbuddy: { baseUrl: 'http://127.0.0.1:34578' },
   sentence: {
     provider: 'follow',
     mode: 'target',
@@ -41,7 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cacheDays: 7,
 };
 
-const CREDENTIAL_GROUPS = ['openai', 'deepl', 'azure', 'google', 'libre'] as const;
+const CREDENTIAL_GROUPS = ['openai', 'deepl', 'azure', 'google', 'libre', 'workbuddy'] as const;
 type CredentialGroup = (typeof CREDENTIAL_GROUPS)[number];
 
 /** 把 storage 里的原始对象补齐成完整 Settings（缺字段一律回落默认值） */

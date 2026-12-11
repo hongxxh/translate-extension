@@ -1,5 +1,6 @@
 /* 免密钥机器翻译（MyMemory，匿名可用）—— 兜底通道。
    注意：并列对照里它是一条普通通道，不是别处的兜底。 */
+import { fetchWithTimeout } from '../../shared/async';
 import { splitChunks } from '../../shared/text';
 import type { Provider } from './types';
 
@@ -17,7 +18,7 @@ const MM_LANG: Record<string, string> = {
 
 export const freeMtProvider: Provider = {
   id: 'free-mt',
-  async translate(ctx, _settings, onPartial) {
+  async translate(ctx, _settings, onPartial, signal) {
     const tgt = MM_LANG[ctx.targetLang] || ctx.targetLang;
     const src = /[\u4e00-\u9fff]/.test(ctx.text) ? 'zh-CN' : 'en';
     if (src === tgt) throw new Error('FREE_MT_SAME_LANG');
@@ -26,7 +27,7 @@ export const freeMtProvider: Provider = {
     for (const chunk of splitChunks(ctx.text, 450)) {
       const url = 'https://api.mymemory.translated.net/get?q='
         + encodeURIComponent(chunk) + '&langpair=' + encodeURIComponent(src + '|' + tgt);
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url, {}, signal);
       const json = await res.json().catch(() => null);
       const t = json && json.responseData && json.responseData.translatedText;
       if (!t) {

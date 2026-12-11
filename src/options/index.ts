@@ -1,4 +1,4 @@
-/* 设置页：11 节配置 + 连通性测试。DOM id 与 options/index.html 一一对应，
+/* 设置页：12 节配置 + 连通性测试。DOM id 与 options/index.html 一一对应，
    改 id 必须两边同步（tests/e2e/pages.spec.mjs 会直接断言这些 id 存在）。 */
 import { fetchSettings, saveSettings, testTranslate } from '../shared/messaging/client';
 import { DICT_SOURCES } from '../shared/constants';
@@ -29,6 +29,8 @@ const ERR_TEXT: Record<string, string> = {
   AZURE_NO_REGION: '未填写 Microsoft Translator 的资源区域',
   GOOGLE_NO_KEY: '未填写 Google 翻译的 API Key',
   LIBRE_NO_BASEURL: '未填写 LibreTranslate 的服务地址',
+  WORKBUDDY_NO_BASEURL: '未填写 WorkBuddy 桥接地址',
+  WORKBUDDY_BRIDGE_DOWN: 'WorkBuddy 桥接未启动：在项目目录运行 node tools/codebuddy-bridge.mjs',
   UNKNOWN_PROVIDER: '未知的翻译通道',
 };
 
@@ -39,6 +41,7 @@ const PROVIDER_TIP: Record<ProviderId, string> = {
   azure: '验证 Azure 翻译资源的订阅密钥与区域。',
   google: '验证 Google Cloud Translation 的 API Key 与配额。',
   libre: '验证 LibreTranslate 服务地址（自建实例通常免 Key）。',
+  workbuddy: '验证本机桥接是否已启动：node tools/codebuddy-bridge.mjs（CLI 冷启动约 5 秒）。',
   'free-mt': '验证免密钥机器翻译接口连通性。',
 };
 
@@ -49,6 +52,7 @@ const CARD_OF: Partial<Record<ProviderId, string>> = {
   azure: 'azureCard',
   google: 'googleCard',
   libre: 'libreCard',
+  workbuddy: 'workbuddyCard',
 };
 
 function applyProvider(p: ProviderId): void {
@@ -77,6 +81,7 @@ async function loadSettings(): Promise<void> {
   $<HTMLInputElement>('ggKey').value = s.google.apiKey || '';
   $<HTMLInputElement>('lbBase').value = s.libre.baseUrl || 'https://libretranslate.com';
   $<HTMLInputElement>('lbKey').value = s.libre.apiKey || '';
+  $<HTMLInputElement>('wbBase').value = s.workbuddy.baseUrl || 'http://127.0.0.1:34578';
 
   $<HTMLSelectElement>('sentProvider').value = s.sentence.provider || 'follow';
   $<HTMLSelectElement>('sentMode').value = s.sentence.mode || 'target';
@@ -149,6 +154,10 @@ function bind(): void {
   });
   ['lbBase', 'lbKey'].forEach((id) => $(id).addEventListener('change', saveLibre));
 
+  $<HTMLInputElement>('wbBase').addEventListener('change', () => save({
+    workbuddy: { baseUrl: val('wbBase').trim() || 'http://127.0.0.1:34578' },
+  }));
+
   // 句子翻译：四个选项各自独立保存
   $<HTMLSelectElement>('sentProvider').addEventListener('change', (e) => save({
     sentence: { provider: (e.target as HTMLSelectElement).value as Settings['sentence']['provider'] },
@@ -198,17 +207,82 @@ function bind(): void {
     const btn = $<HTMLButtonElement>('runTest');
     btn.disabled = true;
     const t0 = Date.now();
-    const res = await testTranslate(text);
-    btn.disabled = false;
-    const cost = ((Date.now() - t0) / 1000).toFixed(1);
+    try {
+      const res = await testTranslate(text);
+      const cost = ((Date.now() - t0) / 1000).toFixed(1);
+      if (res.ok && res.data) {
+        out.className = 'out';
+        out.textContent = res.data.text + '\n\n—— ' + cost + 's' + (res.data.cached ? ' · 来自缓存' : '');
+      } else {
+        out.className = 'out err';
+        out.textContent = (ERR_TEXT[res.error || ''] || res.error)
+          + '\n\n原始错误：' + res.error;
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
-    if (res.ok && res.data) {
-      out.className = 'out';
-      out.textContent = res.data.text + '\n\n—— ' + cost + 's' + (res.data.cached ? ' · 来自缓存' : '');
-    } else {
-      out.className = 'out err';
-      out.textContent = (ERR_TEXT[res.error || ''] || res.error)
-        + '\n\n原始错误：' + res.error;
+  bindBackup();
+}
+
+/** 备份与恢复：导出整份设置（含凭据）为 JSON；导入时经 mergeSettings 校验并深合并落盘。
+    覆盖安装换扩展 ID 会清空 chrome.storage.local，靠这份备份把 DeepL Key / Libre 地址等带回来。 */
+function bindBackup(): void {
+  const out = $<HTMLDivElement>('backupOut');
+  const show = (text: string, isErr: boolean): void => {
+    out.hidden = false;
+    out.className = 'out' + (isErr ? ' err' : '');
+    out.textContent = text;
+  };
+
+  $<HTMLButtonElement>('exportSettings').addEventListener('click', async () => {
+    try {
+      const s = await fetchSettings();
+      if (!s) throw new Error('读取设置失败');
+      const payload = {
+        app: 'selecttrans',
+        kind: 'settings-backup',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        settings: s,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'selecttrans-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      show('已导出全部设置（含各通道凭据），请妥善保管备份文件。', false);
+    } catch (err) {
+      show('导出失败：' + (err instanceof Error ? err.message : String(err)), true);
+    }
+  });
+
+  const file = $<HTMLInputElement>('importFile');
+  $<HTMLButtonElement>('importSettings').addEventListener('click', () => {
+    out.hidden = true;
+    file.value = '';
+    file.click();
+  });
+  file.addEventListener('change', async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    try {
+      const raw = JSON.parse(await f.text());
+      const imported = raw && typeof raw === 'object' && raw.kind === 'settings-backup' && raw.settings
+        ? raw.settings
+        : raw;
+      if (!imported || typeof imported !== 'object'
+        || !(imported.provider || imported.sources || imported.deepl)) {
+        throw new Error('不是本扩展导出的设置文件（缺少 provider / sources / deepl 字段）');
+      }
+      await saveSettings(imported as SettingsPatch);
+      await loadSettings();
+      show('已导入并合并设置，凭据与配置已恢复。', false);
+    } catch (err) {
+      show('导入失败：' + (err instanceof Error ? err.message : String(err)), true);
     }
   });
 }

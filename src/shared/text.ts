@@ -99,6 +99,7 @@ export function splitSentences(text: string): string[] {
 
 /** 按字符上限切块，尽量在空格/换行处断开 */
 export function splitChunks(text: string, limit: number): string[] {
+  if (!Number.isFinite(limit) || limit <= 0) throw new Error('INVALID_CHUNK_LIMIT');
   const out: string[] = [];
   let rest = text;
   while (rest.length > limit) {
