@@ -34,6 +34,7 @@ export class TranslationController {
   private text = '';
   private rect: DOMRect | null = null;
   private lastOpen: { text: string; at: number } | null = null;
+  private generation = 0;
   private started = false;
   /* 后台连接失败后的退避窗口：窗口内不再反复 connect（熔断），
      避免扩展重载/后台未就绪时每次划词都撞一次墙 */
@@ -113,6 +114,7 @@ export class TranslationController {
   /* --------------------------- 面板 --------------------------- */
 
   private closePanel(): void {
+    this.generation++;
     if (this.port) {
       try { this.port.disconnect(); } catch { /* 已断开 */ }
       this.port = null;
@@ -262,10 +264,11 @@ export class TranslationController {
     });
 
     port.onMessage.addListener((m: AiPortEvent) => {
+      // 旧 port 的尾部事件不得写入新请求/新面板
+      if (!panel || this.port !== port || this.panel !== panel) return;
       gotEvent = true;
       this.bgBrokenUntil = 0;
-      const panel = this.panel;
-      if (!m || !panel) return;
+      if (!m) return;
 
       if (m.type === 'chan') {
         const cols = panel.columns || [];
@@ -310,6 +313,8 @@ export class TranslationController {
   private async startAi(text: string, targetLang: string): Promise<void> {
     const panel = this.panel;
     if (!panel) return;
+    const generation = ++this.generation;
+    const isCurrent = (): boolean => this.panel === panel && this.generation === generation;
 
     // 句子可能单独指定了通道，这里要与 background 的判定保持一致
     const provider = this.effectiveProvider(text);
@@ -336,16 +341,20 @@ export class TranslationController {
         if (p === 'chrome-ai') {
           // 本机模型只能在页面上下文跑，单独起一路，不和 port 通道混在一起
           void runChromeAi(text, targetLang, (t) => {
-            if (this.panel !== panel) return;
+            if (!isCurrent()) return;
             panel.showText(t, { isWord }, col.body);
           }).then((ok) => {
-            if (this.panel !== panel) return;
+            if (!isCurrent()) return;
             if (ok) {
               col.tag.textContent = '本机';
             } else {
               panel.showError('CHROME_AI_UNAVAILABLE', col.body);
               col.tag.textContent = '不可用';
             }
+          }).catch((err: unknown) => {
+            if (!isCurrent()) return;
+            panel.showError(err instanceof Error ? err.message : 'CHROME_AI_UNAVAILABLE', col.body);
+            col.tag.textContent = '失败';
           });
         } else {
           remote.push(p);
@@ -360,16 +369,23 @@ export class TranslationController {
     panel.showLoading();
 
     if (provider === 'chrome-ai') {
-      const ok = await runChromeAi(text, targetLang, (t) => {
-        if (this.panel !== panel) return;
-        panel.showText(t, { isWord: isWordLike(text) });
-      });
-      if (this.panel !== panel) return;
+      let ok = false;
+      try {
+        ok = await runChromeAi(text, targetLang, (t) => {
+          if (!isCurrent()) return;
+          panel.showText(t, { isWord: isWordLike(text) });
+        });
+      } catch (err) {
+        // 本机通道超时/取消就结束，不再自动触发另一轮后台翻译
+        if (isCurrent()) panel.showError(err instanceof Error ? err.message : 'CHROME_AI_UNAVAILABLE');
+        return;
+      }
+      if (!isCurrent()) return;
       if (ok) {
         panel.setModeTag('本机');
         return;
       }
-      // 本机不支持 → 交给 background 按降级链处理
+      // 仅「本机不可用」才交给 background 按降级链处理
       panel.showLoading();
       this.startViaBackground(text, targetLang, provider);
       return;

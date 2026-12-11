@@ -13,6 +13,7 @@ import { getSettings, setSettings, DEFAULT_SETTINGS } from '../shared/storage/se
 import { cacheClear } from '../shared/storage/cache';
 import type { DictResult, Settings, SettingsPatch, TranslateRequest, TranslateResult } from '../shared/types';
 import { effectiveTargetLang } from '../shared/text';
+import { TRANSLATION_TIMEOUT_MS, withTimeout } from '../shared/async';
 
 /* 对外暴露的接口。test-providers.js / test-smoke.js 用 vm 加载打包产物后直接取用。 */
 export {
@@ -28,6 +29,7 @@ export {
   setSettings,
   DEFAULT_SETTINGS,
   effectiveTargetLang,
+  withTimeout,
 };
 export { buildLinks, fetchYoudaoJSON, parseYoudao, fetchWiktionary, fetchFreeDictionary, fetchYoudaoSuggest } from './dictionary';
 export { buildPrompt, cleanOutput, hashStr, splitChunks, splitSentences, stripTags, textLooksZh } from '../shared/text';
@@ -58,10 +60,15 @@ function handleMessage(
         case 'settings:set':
           sendResponse({ ok: true, data: await setSettings((msg.payload || {}) as SettingsPatch) });
           break;
-        case 'ai:translate':
-          // 设置页「连通性测试」用：验证当前通道的凭据与接口
-          sendResponse({ ok: true, data: await aiTranslate((msg.payload || {}) as TranslateRequest, null, {}) });
+        case 'ai:translate': {
+          // 设置页「连通性测试」用：限制整个调用链，响应体卡住也会结束
+          const data = await withTimeout(
+            (signal) => aiTranslate((msg.payload || {}) as TranslateRequest, null, { signal }),
+            TRANSLATION_TIMEOUT_MS,
+          );
+          sendResponse({ ok: true, data });
           break;
+        }
         case 'cache:clear':
           await cacheClear();
           sendResponse({ ok: true });
@@ -82,16 +89,31 @@ function handleMessage(
 
 function handleConnect(port: chrome.runtime.Port): void {
   if (port.name !== AI_PORT) return;
-  let aborted = false;
-  port.onDisconnect.addListener(() => { aborted = true; });
+  let disconnected = false;
+  let active: AbortController | null = null;
+  const cancel = (reason: string): void => {
+    const current = active;
+    active = null;
+    if (current) current.abort(reason);
+  };
+
+  port.onDisconnect.addListener(() => {
+    disconnected = true;
+    cancel('ABORTED');
+  });
   port.onMessage.addListener((raw: AiStartMessage) => {
-    if (!raw || raw.type !== 'start') return;
+    if (!raw || raw.type !== 'start' || disconnected) return;
+    // 一个端口同时只保留一个任务；新 start 先取消旧任务，禁止并发叠加
+    cancel('ABORTED');
+    const controller = new AbortController();
+    active = controller;
     const push = (payload: AiPortEvent): void => {
-      if (aborted) return;
+      if (disconnected || active !== controller) return;
       try {
         port.postMessage(payload);
       } catch {
-        aborted = true;
+        disconnected = true;
+        cancel('ABORTED');
       }
     };
     const req = (raw.payload || {}) as TranslateRequest;
@@ -100,16 +122,23 @@ function handleConnect(port: chrome.runtime.Port): void {
 
     void (async () => {
       try {
-        if (multi) {
-          // 并列对照：每个通道单独推一条 chan 事件
-          // 注意：并列模式不发 done —— 主容器装的是 grid，清空它会把两列一起抹掉
-          await aiTranslateParallel(req, (ev: ChannelEvent) => push({ type: 'chan', ...ev }));
-        } else {
-          const res: TranslateResult = await aiTranslate(req, (partial: string) => push({ type: 'partial', text: partial }));
-          push({ type: 'done', text: res.text, cached: res.cached, pairs: res.pairs || null });
-        }
+        await withTimeout(async (signal) => {
+          if (multi) {
+            // 并列对照不发 done —— 主容器是 grid，清它会把所有列一起抹掉
+            await aiTranslateParallel(req, (ev: ChannelEvent) => push({ type: 'chan', ...ev }), signal);
+          } else {
+            const res: TranslateResult = await aiTranslate(
+              req,
+              (partial: string) => push({ type: 'partial', text: partial }),
+              { signal },
+            );
+            push({ type: 'done', text: res.text, cached: res.cached, pairs: res.pairs || null });
+          }
+        }, TRANSLATION_TIMEOUT_MS, controller.signal);
       } catch (err) {
         push({ type: 'error', code: errMsg(err) });
+      } finally {
+        if (active === controller) active = null;
       }
     })();
   });

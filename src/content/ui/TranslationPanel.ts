@@ -39,7 +39,8 @@ export interface AiRenderOptions {
 
 const ERR_TEXT: Record<string, string> = {
   AI_DISABLED: 'AI 翻译已在设置中关闭',
-  TIMEOUT: '翻译超时，请稍后重试',
+  TIMEOUT: '翻译超时，已停止本次请求，请稍后重试',
+  ABORTED: '本次翻译已取消',
   EMPTY_RESULT: '未取得翻译结果',
   REFUSAL: '模型拒绝了本次请求',
   EMPTY_QUERY: '没有可查询的内容',

@@ -1,5 +1,6 @@
 /* Google Cloud Translation API（v2 Basic，API Key 直连）
    v2 用 ?key= 认证，不需要 OAuth；v3 要服务账号 JWT，不适合纯客户端扩展。 */
+import { fetchWithTimeout } from '../../shared/async';
 import { splitChunks } from '../../shared/text';
 import type { Provider } from './types';
 
@@ -17,14 +18,14 @@ const GOOGLE_LANG: Record<string, string> = {
 
 export const googleProvider: Provider = {
   id: 'google',
-  async translate(ctx, settings, onPartial) {
+  async translate(ctx, settings, onPartial, signal) {
     const cfg = settings.google || {};
     const key = String(cfg.apiKey || '').trim();
     if (!key) throw new Error('GOOGLE_NO_KEY');
 
     const target = GOOGLE_LANG[ctx.targetLang] || ctx.targetLang;
     const chunks = ctx.text.length > 4000 ? splitChunks(ctx.text, 4000) : [ctx.text];
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       'https://translation.googleapis.com/language/translate/v2?key=' + encodeURIComponent(key),
       {
         method: 'POST',
@@ -32,6 +33,7 @@ export const googleProvider: Provider = {
         // q 支持数组，多段一次提交并按原顺序返回
         body: JSON.stringify({ q: chunks, target, format: 'text' }),
       },
+      signal,
     );
 
     const json = await res.json().catch(() => ({}));

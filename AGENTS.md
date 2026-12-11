@@ -27,6 +27,7 @@ src/
 │   ├── constants.ts              # PROVIDER_LABELS、PROVIDER_IDS、SENTENCE_MODES、DICT_SOURCES、LANG_NAMES
 │   ├── text.ts                   # hashStr / stripTags / textLooksZh / effectiveTargetLang /
 │   │                             # buildPrompt / cleanOutput / splitSentences / splitChunks / mapLimit
+│   ├── async.ts                  # withTimeout / fetchWithTimeout / 取消错误；请求 20s、翻译 45s、词典 12s
 │   ├── messaging/
 │   │   ├── protocol.ts           # 消息类型 Envelope、端口名 AI_PORT、AiPortEvent（唯一定义处）
 │   │   └── client.ts             # send / lookup / fetchSettings / saveSettings / testTranslate / openOptions
@@ -35,14 +36,15 @@ src/
 │       └── cache.ts              # cacheKey / cacheGet / cacheSet / cacheClear（300 条，按时间戳淘汰）
 ├── background/                   # service worker：唯一有权调用远程 API 的上下文
 │   ├── index.ts                  # 消息路由 / onConnect 流式 / 右键菜单 / attach()
-│   ├── TranslationService.ts     # runOnce（缓存→通道→兜底→清洗→回写）、aiTranslate、aiTranslateParallel
+│   ├── TranslationService.ts     # runOnce（缓存→通道→兜底→清洗→回写）、aiTranslate（逐句优先走 Provider.translateMany 批量）、aiTranslateParallel
 │   ├── dictionary.ts             # buildLinks / fetchYoudaoJSON / parseYoudao / fetchWiktionary /
 │   │                             # fetchFreeDictionary / fetchYoudaoSuggest / dictLookup
 │   └── providers/
 │       ├── types.ts              # Provider 接口（id + translate）
 │       ├── index.ts              # PROVIDERS 注册表、PARALLEL_ALLOWED、runProvider、translateViaFreeMT
 │       ├── OpenAIProvider.ts / DeepLProvider.ts / AzureProvider.ts /
-│       ├── GoogleProvider.ts / LibreProvider.ts / FreeMTProvider.ts / ChromeAiProvider.ts
+│       ├── GoogleProvider.ts / LibreProvider.ts / WorkBuddyProvider.ts /
+│       ├── FreeMTProvider.ts / ChromeAiProvider.ts
 ├── content/                      # 划词交互层（IIFE，页面上下文）
 │   ├── index.ts                  # 幂等注入：已有实例先 destroy() 再重建
 │   ├── TranslationController.ts  # 编排：选区 → 气泡 → 面板 → 翻译（并列/单条分流）
@@ -65,9 +67,10 @@ src/
 MV3 v2.2.0。`permissions`: `storage`、`contextMenus`（无 `identity`）。`host_permissions`: 有道 / dictionaryapi.dev / freedictionaryapi.com / MyMemory / Azure / Google / DeepL（含 api-free）/ `http://*/*` + `https://*/*`（自定义模型与本地 Ollama 需要）。`background.service_worker` = `background/index.js`；`content_scripts` 注入 `content/index.js`（`document_idle`，非 all_frames）；`action.default_popup` = `popup/index.html`；`options_ui.page` = `options/index.html`（`open_in_tab`）。
 
 ### background 侧要点
-- `TranslationService.runOnce`：缓存键 `'ai:' + hashStr(provider|targetLang|kind|text)`；主通道失败且 `allowFallback` 时降级 `free-mt`；只缓存翻译结果，默认 `settings.cacheDays` 天。
-- `aiTranslate`：单词判定用 `isWordLike`（≤3 词且 ≤40 字符）；目标语言统一过 `effectiveTargetLang`；句子可单独指定通道（`sentence.provider !== 'follow'`）；`sentence.mode === 'bilingual'` 且 `perSentence` 时走 `splitSentences` + `mapLimit(4)` 逐句翻译并回传 `pairs`。
-- `aiTranslateParallel`：`PARALLEL_ALLOWED = deepl/azure/google/libre/openai/free-mt`，最多 4 列，**强制 `fallback:false, noPairs:true`**。
+- `TranslationService.runOnce`：缓存键 `'ai:' + hashStr(provider|targetLang|kind|text)`；主通道普通失败且 `allowFallback` 时降级 `free-mt`；`TIMEOUT` / `ABORTED` 直接终止，**禁止降级或逐句重试**；只缓存翻译结果，默认 `settings.cacheDays` 天。
+- `aiTranslate`：单词判定用 `isWordLike`（≤3 词且 ≤40 字符）；目标语言统一过 `effectiveTargetLang`；句子可单独指定通道（`sentence.provider !== 'follow'`，**仅在调用方未显式传 `req.provider` 时生效**——并列对照每列有自己的通道，不能被句子通道覆盖）；`sentence.mode === 'bilingual'` 且 `perSentence` 时走 `splitSentences` + `mapLimit(4)` 逐句翻译并回传 `pairs`。
+- `aiTranslateParallel`：`PARALLEL_ALLOWED = deepl/azure/google/libre/openai/workbuddy/free-mt`，列数 = 面板勾选数（不截断，截断会出现永远转圈的列），**强制 `fallback:false, noPairs:true`**。
+- 所有远程 `fetch` 走 `shared/async.ts`：单请求 20s、词典 12s；长连接和连通性测试有 45s 总 deadline，重复 `start` / 断连会取消旧任务。
 - 长连接只接 `port.name === 'ai'`，`start` 后回推 `chan` / `partial` / `done` / `error`；并列模式不发 `done`（主容器是 grid，清它会把两列一起抹掉）。
 - `dictLookup` 按 `settings.sources` 只请求开着的来源，任一失败置 `partial = true`；展示顺序固定：有道 → 柯林斯 → 词形 → Wiktionary → Free Dictionary → 有道简明。
 - `attach()` 只在 service worker 环境自动执行（`chrome.runtime.onMessage` 存在且无 `document`），`test-*.js` 的 vm 沙箱里不会挂监听。
@@ -78,20 +81,20 @@ MV3 v2.2.0。`permissions`: `storage`、`contextMenus`（无 `identity`）。`ho
 - 选区：`rangeRect` **倒着找第一个有面积的 rect**（跨行选区末尾常是零宽的）；`readSelection` 处理 INPUT/TEXTAREA 的 `selectionStart/End`。
 - 面板 `TranslationPanel` 的构造参数是 `getSettings: () => Settings`——设置要「活读」，开关改完设置后标签才能同步刷新。
 - 渲染一律 `textContent`，绝不把选中文本拼进 `innerHTML`；词典 block 与双语例句默认展开（`det.open = true`）。
-- 本机通道 `runChromeAi` 返回 `boolean`，false 表示不可用 → 交给 background 走降级链。
+- 本机通道 `runChromeAi` 返回 `boolean`，false 表示不可用 → 交给 background 走降级链；45s 无响应抛 `TIMEOUT`，直接停止且不进入降级链，异常/取消都销毁模型资源。
 - 自动化就绪信号：`document.documentElement[data-st-ready=1]`（E2E 依赖它）。
 
 ### 设置结构 `DEFAULT_SETTINGS`（`src/shared/storage/settings.ts`）
 顶层：`targetLang`、`trigger`、`aiEnabled`、`provider`、`fallbackEnabled`、`minLen`、`maxLen`、`cacheDays`
-分组：`openai{baseUrl,apiKey,model}`、`deepl{apiKey}`、`azure{apiKey,region}`、`google{apiKey}`、`libre{baseUrl,apiKey}`、`sentence{provider,mode,perSentence,dict}`、`compare{enabled,providers}`（默认 `chrome-ai + deepl`）、`sources{youdao,collins,sentences,wiktionary,freedict,ydsimple}`
+分组：`openai{baseUrl,apiKey,model}`、`deepl{apiKey}`、`azure{apiKey,region}`、`google{apiKey}`、`libre{baseUrl,apiKey}`、`workbuddy{baseUrl}`（本机桥接，默认 `http://127.0.0.1:34578`）、`sentence{provider,mode,perSentence,dict}`、`compare{enabled,providers}`（默认 `chrome-ai + deepl`）、`sources{youdao,collins,sentences,wiktionary,freedict,ydsimple}`
 
 ### `src/options/index.ts`
-11 节：1 通道 / 2 自定义模型 / 3 DeepL / 4 Azure / 5 Google / 6 LibreTranslate / 7 句子翻译 / 8 翻译行为 / 9 词典来源 / 10 连通性测试 / 11 使用要点。
+13 节：1 通道 / 2 自定义模型 / 3 DeepL / 4 Azure / 5 Google / 6 LibreTranslate / 7 WorkBuddy（本机桥接）/ 8 句子翻译 / 9 翻译行为 / 10 词典来源 / 11 连通性测试 / 12 使用要点 / 13 备份与恢复（导出/导入整份设置 JSON，含凭据；换扩展 ID 重装后恢复用）。
 `CARD_OF` + `applyProvider` 按所选通道显隐凭据卡片；`loadSettings` 回显；`bind` 里每个控件各自 `settings:set`；`runTest` 走 `ai:translate`。
-DOM 契约（改 id 必须同步两边）：`provider`、`openaiCard/deeplCard/azureCard/googleCard/libreCard`、`azKey/azRegion`、`ggKey`、`lbBase/lbKey`、`sentProvider/sentMode/sentPerSentence/sentDict`、`src-youdao/collins/sentences/wiktionary/freedict/ydsimple`、`aiEnabled`、`testInput/runTest/testOut`、`cmpEnabled/cmpPick`。
+DOM 契约（改 id 必须同步两边）：`provider`、`openaiCard/deeplCard/azureCard/googleCard/libreCard/workbuddyCard`、`azKey/azRegion`、`ggKey`、`lbBase/lbKey`、`wbBase`、`sentProvider/sentMode/sentPerSentence/sentDict`、`src-youdao/collins/sentences/wiktionary/freedict/ydsimple`、`aiEnabled`、`testInput/runTest/testOut`、`cmpEnabled/cmpPick`、`exportSettings/importSettings/importFile/backupOut`。
 
 ### `src/popup/index.ts`
-`provider` 下拉 7 项、目标语言、触发方式、并列对照、词典来源（6 项）、设置、清缓存。`KEY_OF` 判断当前通道是否缺密钥 → `renderAuth` 显示状态点与提示。
+`provider` 下拉 8 项、目标语言、触发方式、并列对照、词典来源（6 项）、设置、清缓存。`KEY_OF` 判断当前通道是否缺密钥 → `renderAuth` 显示状态点与提示。
 
 ## 验证与完成标准（Definition of Done）
 
@@ -101,7 +104,8 @@ DOM 契约（改 id 必须同步两边）：`provider`、`openaiCard/deeplCard/a
 cd /Users/xhxie/Downloads/resources/selecttrans
 npm run typecheck     # tsc --noEmit
 npm run build         # esbuild → dist/
-node test-providers.js   # 通道契约测试：stub fetch，断言 URL/头/body，无需密钥
+node test-providers.js   # 通道契约 + 超时/取消/防循环：stub fetch，无需密钥
+node test-bridge.js      # 假 CLI：排队超时、断连 kill、总超时 kill，不消耗模型凭据
 node test-smoke.js       # 解析冒烟：真实请求有道 / Wiktionary / MyMemory
 testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs --extension=dist
 ```
@@ -138,13 +142,15 @@ npm run zip   # = npm run build + 在 dist/ 内打 selecttrans-<version>.zip
 
 ## 已知边界（改代码前先扫一眼）
 
-- 七个通道：`chrome-ai`（页面上下文）/ `deepl` / `azure` / `google` / `libre` / `openai` / `free-mt`。并列对照只允许远程通道（`PARALLEL_ALLOWED` 含 `libre`），且**不做 free-mt 兜底**，否则两列会显示同一结果。
+- 八个通道：`chrome-ai`（页面上下文）/ `deepl` / `azure` / `google` / `libre` / `openai` / `workbuddy`（本机桥接）/ `free-mt`。并列对照只允许远程通道（`PARALLEL_ALLOWED` 含 `libre`），且**不做 free-mt 兜底**，否则两列会显示同一结果。
+- `workbuddy` 走本机 `codebuddy` CLI：MV3 service worker 不能起子进程，由 `tools/codebuddy-bridge.mjs`（Node HTTP，`127.0.0.1:34578`，POST `/translate` `{text,targetLang}` → `{ok,text}`）spawn `codebuddy -p … --output-format json`（取数组里 `type==='result'` 的 `result` 字段）。防循环调用：CLI 以 `--tools ""`（禁用全部工具，纯文本生成）+ `--setting-sources user` 运行；桥接限制 2 个运行 / 8 个排队，排队 30s、总请求 180s（含排队与 CLI），断连或超时都会出队/kill。模型默认 `deepseek-v4.1-flash`，env `ST_BRIDGE_MODEL` 可换。桥接没起时报 `WORKBUDDY_BRIDGE_DOWN`。桥接脚本用独立空目录做 cwd，避免 CLI 加载项目记忆白花积分。
+- `workbuddy` 支持逐句对照（句子显示方式=逐句双语 + 按句拆分）：Provider 可选实现 `translateMany(texts, targetLang, settings, signal)`，桥接协议 `{sentences:[...]}` → `{ok,text,texts:[...]}`（行数不齐时 `texts` 为 null）。`aiTranslate` 的逐句分支优先走批量（一次 CLI 调用整段逐行翻），普通批量失败/不齐自动回落逐句 `runOnce` 循环；`TIMEOUT` / `ABORTED` 不回落。
 - `chrome-ai` 只能在 content 侧调用；background 侧的 `ChromeAiProvider` 直接抛 `CHROME_AI_PAGE_ONLY`。
 - 「原文已是中文时自动改译英语」必须在分发前统一算目标语言（shared `effectiveTargetLang`，两侧共用同一份）；只在 prompt 里翻转会让机器翻译通道照旧译成中文、甚至报 `FREE_MT_SAME_LANG`。
 - 句子默认不查词典；句子可单独指定通道；并列模式下不产生逐句对照对（`noPairs`）。
 - 有道 `jsonapi` / 有道 `suggest`、freedictionaryapi.com、MyMemory 均为非官方/有限额接口，失效时要能安全降级。
 - 词典区块（柯林斯、词形、英英、双语例句）一律默认展开，`block.collapsed` 只表示「可折叠」，不再表示「初始收起」。
-- 已下线、不要再接：腾讯混元 HY-MT2（`tencent` 通道整条移除）、腾讯翻译君 `fanyi.qq.com`、腾讯云 TMT `TextTranslate`、必应词典 HTML 抓取、WorkBuddy Open API。
+- 已下线、不要再接：腾讯混元 HY-MT2（`tencent` 通道整条移除）、腾讯翻译君 `fanyi.qq.com`、腾讯云 TMT `TextTranslate`、必应词典 HTML 抓取。（WorkBuddy 已于 2026-11 以「本机 codebuddy CLI 桥接」形态重新接入。）
 
 ## 架构取舍（改代码时一并遵守）
 

@@ -22,6 +22,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   google: 'Google 翻译',
   libre: 'LibreTranslate',
   openai: '自定义模型',
+  workbuddy: 'WorkBuddy · 本机桥接',
   'free-mt': '免费机器翻译',
 };
 

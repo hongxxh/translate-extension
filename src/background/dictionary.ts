@@ -1,9 +1,14 @@
 /* 权威词典聚合：有道 jsonapi（英汉双解 + 柯林斯 + 双语例句）为主，
    Wiktionary（dictionaryapi.dev）与 Free Dictionary API 补英英释义，
    有道 suggest 补一条中文速览。任一来源失败都要能安全降级（partial）。 */
+import { DICTIONARY_TIMEOUT_MS, fetchWithTimeout } from '../shared/async';
 import { stripTags } from '../shared/text';
 import { getSettings } from '../shared/storage/settings';
 import type { DictBlock, DictItem, DictResult, LinkItem, SourceSettings } from '../shared/types';
+
+function fetchDict(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  return fetchWithTimeout(input, init, undefined, DICTIONARY_TIMEOUT_MS);
+}
 
 export function buildLinks(q: string): LinkItem[] {
   const e = encodeURIComponent(q);
@@ -17,7 +22,7 @@ export function buildLinks(q: string): LinkItem[] {
 
 export async function fetchYoudaoJSON(q: string): Promise<unknown> {
   const url = 'https://dict.youdao.com/jsonapi?q=' + encodeURIComponent(q);
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  const res = await fetchDict(url, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error('有道接口 HTTP ' + res.status);
   return await res.json();
 }
@@ -143,7 +148,7 @@ export async function fetchWiktionary(q: string): Promise<{
   audio: string;
   block: DictBlock;
 } | null> {
-  const res = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(q));
+  const res = await fetchDict('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(q));
   if (!res.ok) return null;
   const arr = (await res.json()) as WikiEntry[];
   if (!Array.isArray(arr) || !arr.length) return null;
@@ -195,7 +200,7 @@ export async function fetchFreeDictionary(q: string): Promise<{
   phonetic: string;
   block: DictBlock;
 } | null> {
-  const res = await fetch('https://freedictionaryapi.com/api/v1/entries/en/' + encodeURIComponent(q), {
+  const res = await fetchDict('https://freedictionaryapi.com/api/v1/entries/en/' + encodeURIComponent(q), {
     headers: { Accept: 'application/json' },
   });
   if (!res.ok) return null;
@@ -243,7 +248,7 @@ interface SuggestJson {
 export async function fetchYoudaoSuggest(q: string): Promise<{ block: DictBlock } | null> {
   const url = 'https://dict.youdao.com/suggest?num=5&ver=3.0&doctype=json&cache=false&le=en&q='
     + encodeURIComponent(q);
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  const res = await fetchDict(url, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error('有道 suggest HTTP ' + res.status);
   const json = (await res.json()) as SuggestJson;
   const entries = (json && json.data && json.data.entries) || [];

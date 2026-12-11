@@ -10,6 +10,7 @@ const sandbox = {
   chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
   setTimeout,
   clearTimeout,
+  AbortController,
 };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(__dirname + '/dist/background/index.js', 'utf8'), sandbox);

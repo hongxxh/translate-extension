@@ -79,7 +79,7 @@
 
   <div class="card">
     <h2>1. 翻译通道</h2>
-    <div class="desc">七条通道。「主通道」决定单词/短语用哪个；句子可以单独指定通道（第 7 节）。本地模型与免费机器翻译完全不需要注册。</div>
+    <div class="desc">八条通道。「主通道」决定单词/短语用哪个；句子可以单独指定通道（第 8 节）。本地模型与免费机器翻译完全不需要注册。</div>
     <div class="field">
       <label for="provider">主通道</label>
       <div class="ctrl">
@@ -90,6 +90,7 @@
           <option value="google">Google Cloud Translation · 需 Google Cloud API Key</option>
           <option value="libre">LibreTranslate · 可自建，免密钥</option>
           <option value="openai">自定义模型 · OpenAI 兼容接口，自己填 Key</option>
+          <option value="workbuddy">WorkBuddy · 调用本机 codebuddy CLI（需先起桥接）</option>
           <option value="free-mt">免费机器翻译 · 免密钥，质量一般</option>
         </select>
         <div class="hint">Chrome 内置 AI 需 Chrome 138+ 且硬件达标（&gt;4GB 显存，或 16GB 内存 + 4 核，22GB 可用磁盘）。不满足时会自动降级。</div>
@@ -112,6 +113,7 @@
           <label class="chk"><input type="checkbox" value="google">Google 翻译</label>
           <label class="chk"><input type="checkbox" value="libre">LibreTranslate</label>
           <label class="chk"><input type="checkbox" value="openai">自定义模型</label>
+          <label class="chk"><input type="checkbox" value="workbuddy">WorkBuddy（本机桥接）</label>
           <label class="chk"><input type="checkbox" value="free-mt">免费机器翻译</label>
         </div>
         <div class="hint">
@@ -206,8 +208,27 @@
     </div>
   </div>
 
+  <div class="card" id="workbuddyCard" hidden>
+    <h2>7. WorkBuddy（本机 codebuddy 桥接）</h2>
+    <div class="desc">调用本机已安装的 <code>codebuddy</code> CLI 做翻译。MV3 扩展不能起子进程，先在终端里起桥接服务（token 自动从 <code>.zshrc</code> 继承）：</div>
+    <div class="field">
+      <label>启动命令</label>
+      <div class="ctrl">
+        <code>node tools/codebuddy-bridge.mjs</code>
+        <div class="hint">默认监听 <code>127.0.0.1:34578</code>，模型默认 <code>deepseek-v4.1-flash</code>（环境变量 <code>ST_BRIDGE_MODEL</code> 可换成 hy3 / glm-5.3-flash 等）。桥接以禁用全部工具的方式运行 CLI（纯文本生成，无循环调用风险），在独立空目录运行、不加载项目记忆。首次调用较慢（CLI 冷启动约 5 秒）。</div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="wbBase">桥接地址</label>
+      <div class="ctrl">
+        <input type="text" id="wbBase" placeholder="http://127.0.0.1:34578" spellcheck="false" autocomplete="off">
+        <div class="hint">只监听本机回环地址，不出网。改了端口就在这里同步改。</div>
+      </div>
+    </div>
+  </div>
+
   <div class="card">
-    <h2>7. 句子翻译</h2>
+    <h2>8. 句子翻译</h2>
     <div class="desc">句子和单词的诉求不同：单词要释义，句子要通顺。这里单独配句子的通道与显示方式。</div>
     <div class="field">
       <label for="sentProvider">专用通道</label>
@@ -220,6 +241,7 @@
           <option value="google">Google Cloud Translation</option>
           <option value="libre">LibreTranslate</option>
           <option value="openai">自定义模型</option>
+          <option value="workbuddy">WorkBuddy（本机桥接）</option>
           <option value="free-mt">免费机器翻译</option>
         </select>
         <div class="hint">例如单词用本地模型快速看释义，长句交给 DeepL。</div>
@@ -250,7 +272,7 @@
   </div>
 
   <div class="card">
-    <h2>8. 翻译行为</h2>
+    <h2>9. 翻译行为</h2>
     <div class="desc">控制译入语言与划词交互方式。</div>
     <div class="field">
       <label for="targetLang">目标语言</label>
@@ -282,7 +304,7 @@
   </div>
 
   <div class="card">
-    <h2>9. 词典来源</h2>
+    <h2>10. 词典来源</h2>
     <div class="desc">均可单独关闭。Cambridge / Merriam-Webster / Collins 官网以跳转方式提供原文；词典区块默认展开。</div>
     <div class="grid2">
       <label class="chk"><input type="checkbox" id="src-youdao">有道词典 · 英汉双解</label>
@@ -296,7 +318,7 @@
   </div>
 
   <div class="card">
-    <h2>10. 连通性测试</h2>
+    <h2>11. 连通性测试</h2>
     <div class="desc">用一条真实请求验证凭据与通道是否可用。</div>
     <div class="field">
       <label for="testInput">测试文本</label>
@@ -312,7 +334,7 @@
   </div>
 
   <div class="card">
-    <h2>11. 使用要点</h2>
+    <h2>12. 使用要点</h2>
     <ol class="steps">
       <li>在任意网页选中文字 → 点击气泡「译」按钮 → 面板同时给出译文与词典释义。</li>
       <li>气泡贴在选区末尾，鼠标不用走远；面板内按 <code>Esc</code> 关闭；点击页面空白处也会关闭。</li>
@@ -322,6 +344,25 @@
     <div class="warn-box" style="margin-top:12px">
       安全说明：扩展是纯客户端形态，各通道的 API Key 都保存在本机 <code>chrome.storage.local</code>，
       不会上传到任何服务器。若要在团队内分发，建议自建一个后端中转服务持有密钥。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>13. 备份与恢复</h2>
+    <div class="desc">
+      设置（含 DeepL Key、LibreTranslate 地址等全部凭据）保存在本机 <code>chrome.storage.local</code>，
+      同目录覆盖文件不会丢；但换目录或 zip 重装会换扩展 ID 导致全丢。覆盖/重装前先导出备份，装好后一键导入。
+    </div>
+    <div class="field">
+      <label></label>
+      <div class="ctrl">
+        <div class="inline">
+          <button id="exportSettings">导出设置（JSON）</button>
+          <button id="importSettings">导入设置</button>
+          <input type="file" id="importFile" accept="application/json,.json" hidden>
+        </div>
+        <div class="out" id="backupOut" hidden></div>
+      </div>
     </div>
   </div>
 </div>

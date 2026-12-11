@@ -7,21 +7,30 @@ import type { DictResult, Settings, SettingsPatch, TranslateResult } from '../ty
 export function send<K extends MessageType>(
   type: K,
   payload?: MessageMap[K],
+  timeoutMs = 15000,
 ): Promise<MessageResponse<unknown>> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: MessageResponse<unknown>): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: 'TIMEOUT' }), timeoutMs);
     try {
       chrome.runtime.sendMessage({ type, payload }, (res: MessageResponse<unknown>) => {
         void chrome.runtime.lastError;
-        resolve(res || { ok: false, error: 'NO_RESPONSE' });
+        finish(res || { ok: false, error: 'NO_RESPONSE' });
       });
     } catch {
-      resolve({ ok: false, error: 'NO_RESPONSE' });
+      finish({ ok: false, error: 'NO_RESPONSE' });
     }
   });
 }
 
 export function lookup(text: string): Promise<MessageResponse<DictResult>> {
-  return send('dict:lookup', { text }) as Promise<MessageResponse<DictResult>>;
+  return send('dict:lookup', { text }, 20000) as Promise<MessageResponse<DictResult>>;
 }
 
 export function getSettings(): Promise<MessageResponse<Settings>> {
@@ -40,7 +49,7 @@ export function saveSettings(patch: SettingsPatch): Promise<MessageResponse<Sett
 
 /** 设置页「连通性测试」：用一条真实请求验证当前通道的凭据 */
 export function testTranslate(text: string): Promise<MessageResponse<TranslateResult>> {
-  return send('ai:translate', { text }) as Promise<MessageResponse<TranslateResult>>;
+  return send('ai:translate', { text }, 50000) as Promise<MessageResponse<TranslateResult>>;
 }
 
 export function clearCache(): Promise<MessageResponse<unknown>> {

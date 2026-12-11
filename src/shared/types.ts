@@ -8,6 +8,7 @@ export type ProviderId =
   | 'google'
   | 'libre'
   | 'openai'
+  | 'workbuddy'
   | 'free-mt';
 
 /** 主通道可选项（句子专用通道额外允许 follow = 跟随主通道） */
@@ -41,6 +42,11 @@ export interface GoogleSettings {
 export interface LibreSettings {
   baseUrl: string;
   apiKey: string;
+}
+
+export interface WorkbuddySettings {
+  /** 本机桥接服务地址（tools/codebuddy-bridge.mjs） */
+  baseUrl: string;
 }
 
 export interface SentenceSettings {
@@ -81,18 +87,20 @@ export interface Settings {
   azure: AzureSettings;
   google: GoogleSettings;
   libre: LibreSettings;
+  workbuddy: WorkbuddySettings;
   sentence: SentenceSettings;
   compare: CompareSettings;
   sources: SourceSettings;
 }
 
 /** settings:set 只吃深合并的补丁，任意层级都能局部更新 */
-export type SettingsPatch = Partial<Omit<Settings, 'openai' | 'deepl' | 'azure' | 'google' | 'libre' | 'sentence' | 'compare' | 'sources'>> & {
+export type SettingsPatch = Partial<Omit<Settings, 'openai' | 'deepl' | 'azure' | 'google' | 'libre' | 'workbuddy' | 'sentence' | 'compare' | 'sources'>> & {
   openai?: Partial<OpenaiSettings>;
   deepl?: Partial<DeeplSettings>;
   azure?: Partial<AzureSettings>;
   google?: Partial<GoogleSettings>;
   libre?: Partial<LibreSettings>;
+  workbuddy?: Partial<WorkbuddySettings>;
   sentence?: Partial<SentenceSettings>;
   compare?: Partial<CompareSettings>;
   sources?: Partial<SourceSettings>;
