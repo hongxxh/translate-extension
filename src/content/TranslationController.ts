@@ -5,6 +5,7 @@
    - 远程通道 → background 的长连接；本机通道 → 页面上下文直调 */
 import { SelectionManager } from './selection/SelectionManager';
 import { FloatingButton } from './ui/FloatingButton';
+import { HOST_ID } from './ui/shadow-root';
 import { TranslationPanel, compareList } from './ui/TranslationPanel';
 import { rangeRect } from './selection/selection-utils';
 import { runChromeAi } from './providers/ChromeAiProvider';
@@ -33,6 +34,18 @@ export class TranslationController {
   private port: chrome.runtime.Port | null = null;
   private text = '';
   private rect: DOMRect | null = null;
+  private prefer: 'above' | 'below' = 'above';
+  /* Chrome 原生 PDF 预览（PDFium 插件层）不暴露 DOM 选区/选区事件/右键 selectionText，
+     但顶层 application/pdf 壳文档能注入 content script、Shadow DOM 浮层能盖在 PDF 上面，
+     且 clipboardRead + 页面聚焦时 readText() 能读到用户在 PDF 里 ⌘C/Ctrl+C 复制的文字。 */
+  private readonly isPdfShell: boolean = window === window.top && document.contentType === 'application/pdf';
+  private pdfTimer = 0;
+  private pdfReading = false;
+  private pdfBaselineReady = false;
+  private pdfClipLast = '';
+  private pdfHintHost: HTMLElement | null = null;
+  private pdfHintTimer = 0;
+  private pdfBackdrop: HTMLElement | null = null;
   private lastOpen: { text: string; at: number } | null = null;
   private generation = 0;
   private started = false;
@@ -75,17 +88,169 @@ export class TranslationController {
 
     // 标记注入完成：DOM 是共享的，页面与自动化测试都能读到这个属性
     document.documentElement.setAttribute('data-st-ready', '1');
+    if (this.isPdfShell) this.startPdfMode();
   }
 
   destroy(): void {
     this.selection.destroy();
     this.tip.destroy();
     this.closePanel();
+    if (this.pdfTimer) window.clearInterval(this.pdfTimer);
+    this.pdfTimer = 0;
+    window.clearTimeout(this.pdfHintTimer);
+    window.removeEventListener('focus', this.resetPdfBaseline);
+    document.removeEventListener('visibilitychange', this.handlePdfVisibility);
+    if (this.pdfHintHost) this.pdfHintHost.remove();
+    this.pdfHintHost = null;
+    this.hidePdfBackdrop();
     try {
       chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
     } catch { /* 上下文已失效 */ }
     document.documentElement.removeAttribute('data-st-ready');
+    document.documentElement.removeAttribute('data-st-pdf');
     this.started = false;
+  }
+
+  /* --------------------- 原生 PDF 预览：复制即译 --------------------- */
+
+  private startPdfMode(): void {
+    document.documentElement.setAttribute('data-st-pdf', '1');
+    window.addEventListener('focus', this.resetPdfBaseline);
+    document.addEventListener('visibilitychange', this.handlePdfVisibility);
+    this.pdfTimer = window.setInterval(() => void this.pollPdfClipboard(), 600);
+    this.showPdfHint();
+  }
+
+  private resetPdfBaseline = (): void => {
+    // 切去别的 App 复制了别的东西再切回来：不要把那份外部剪贴板当 PDF 选区弹出来
+    this.pdfBaselineReady = false;
+  };
+
+  private handlePdfVisibility = (): void => {
+    if (document.visibilityState === 'visible') this.pdfBaselineReady = false;
+  };
+
+  private pdfAnchorRect(): DOMRect {
+    const w = Math.min(320, Math.max(120, window.innerWidth - 32));
+    return new DOMRect(Math.round(window.innerWidth / 2 - w / 2), 58, w, 4);
+  }
+
+  private async pollPdfClipboard(): Promise<void> {
+    if (document.visibilityState !== 'visible' || !document.hasFocus()) {
+      this.pdfBaselineReady = false;
+      return;
+    }
+    if (this.pdfReading) return;
+    this.pdfReading = true;
+    try {
+      const raw = await navigator.clipboard.readText();
+      const text = raw.replace(/\r\n?/g, '\n').trim();
+      if (!this.pdfBaselineReady) {
+        this.pdfClipLast = text;
+        this.pdfBaselineReady = true;
+        return;
+      }
+      if (text === this.pdfClipLast) return;
+      this.pdfClipLast = text;
+      if (!this.settings.pdfAutoTranslate) return;
+      const min = this.settings.minLen || 1;
+      if (!text || text.length < min || text.length > 8000) return;
+      if (this.panel && this.text === text) return;
+      this.openPanel(text, this.pdfAnchorRect(), 'below');
+    } catch {
+      // 窗口切换瞬间焦点/权限态变化会拒绝读取，下次 tick 重建基线即可
+      this.pdfBaselineReady = false;
+    } finally {
+      this.pdfReading = false;
+    }
+  }
+
+  /** 快捷键入口（background commands 收到 pdf-translate 后转发 st:pdf-clipboard）：立即翻译剪贴板 */
+  private async openClipboardViaShortcut(): Promise<void> {
+    let text = '';
+    try {
+      text = (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n').trim();
+    } catch {
+      this.showPdfHint('读取剪贴板失败：请确认窗口处于聚焦状态，或按 ⌘C / Ctrl+C 复制后再试。');
+      return;
+    }
+    if (!text) {
+      this.showPdfHint('剪贴板为空：请先在 PDF 预览里选中文字，按 ⌘C（Windows 按 Ctrl+C）复制。');
+      return;
+    }
+    this.pdfClipLast = text;
+    this.pdfBaselineReady = true;
+    const clipped = text.length > 12000 ? text.slice(0, 12000) : text;
+    this.openPanel(clipped, this.isPdfShell ? this.pdfAnchorRect() : new DOMRect(window.innerWidth / 2 - 120, 100, 240, 20), 'below');
+  }
+
+  private showPdfHint(custom?: string): void {
+    if (this.pdfHintHost) this.pdfHintHost.remove();
+    window.clearTimeout(this.pdfHintTimer);
+
+    const host = document.createElement('div');
+    host.id = HOST_ID + '-hint';
+    host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;display:block;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    const mac = navigator.userAgent.indexOf('Mac') >= 0;
+    const body = custom || (mac
+      ? 'PDF 划词：选中文字后按 ⌘C 复制即自动弹出翻译；也可按 Ctrl+S（或菜单 chrome://extensions/shortcuts 自定义）直接翻译剪贴板。'
+      : 'PDF 划词：选中文字后按 Ctrl+C 复制即自动弹出翻译；也可按 Alt+S 直接翻译剪贴板。');
+
+    const style = document.createElement('style');
+    style.textContent = '.pill{position:fixed;top:64px;right:14px;max-width:360px;box-sizing:border-box;'
+      + 'background:#1f2937;color:#f9fafb;border-radius:10px;padding:10px 12px;'
+      + 'font:12px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;'
+      + 'box-shadow:0 6px 24px rgba(0,0,0,.24);display:flex;gap:10px;align-items:flex-start}'
+      + 'button{flex:none;border:0;background:transparent;color:#cbd5e1;font-size:15px;line-height:1;'
+      + 'cursor:pointer;padding:0 2px}button:hover{color:#fff}';
+    const pill = document.createElement('div');
+    pill.className = 'pill';
+    const span = document.createElement('span');
+    span.textContent = body;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('aria-label', '关闭提示');
+    close.textContent = '×';
+    close.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.clearTimeout(this.pdfHintTimer);
+      host.remove();
+      if (this.pdfHintHost === host) this.pdfHintHost = null;
+    });
+    pill.appendChild(span);
+    pill.appendChild(close);
+    shadow.appendChild(style);
+    shadow.appendChild(pill);
+    (document.body || document.documentElement).appendChild(host);
+    this.pdfHintHost = host;
+    this.pdfHintTimer = window.setTimeout(() => {
+      host.remove();
+      if (this.pdfHintHost === host) this.pdfHintHost = null;
+    }, custom ? 7000 : 12000);
+  }
+
+  /* 原生 PDF 插件会吞掉它区域内的 mousedown，普通网页那套「点页面空白处关面板」失效。
+     面板打开时铺一层比面板低、比 PDF 高的透明遮罩：点面板外任意处即关闭面板；
+     关闭后立刻撤掉，PDF 的选区/滚动/工具栏完全不受影响。顶部留 52px 不挡 PDF 工具栏。 */
+  private showPdfBackdrop(): void {
+    this.hidePdfBackdrop();
+    const host = document.createElement('div');
+    host.id = HOST_ID + '-backdrop';
+    host.setAttribute('data-st-pdf-backdrop', '1');
+    host.style.cssText = 'all:initial;position:fixed;left:0;right:0;top:52px;bottom:0;'
+      + 'z-index:2147483646;display:block;background:transparent;';
+    host.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      if (this.pdfBackdrop === host) this.closePanel();
+    });
+    (document.body || document.documentElement).appendChild(host);
+    this.pdfBackdrop = host;
+  }
+
+  private hidePdfBackdrop(): void {
+    if (this.pdfBackdrop) this.pdfBackdrop.remove();
+    this.pdfBackdrop = null;
   }
 
   /* --------------------------- 气泡 --------------------------- */
@@ -123,6 +288,7 @@ export class TranslationController {
       this.panel.close();
       this.panel = null;
     }
+    this.hidePdfBackdrop();
     this.text = '';
   }
 
@@ -135,11 +301,12 @@ export class TranslationController {
     if (res.ok && res.data) this.settings = res.data;
   }
 
-  private openPanel(text: string, rect: DOMRect): void {
+  private openPanel(text: string, rect: DOMRect, prefer: 'above' | 'below' = 'above'): void {
     this.closePanel();
     this.tip.hide();
     this.text = text;
     this.rect = rect;
+    this.prefer = prefer;
 
     const panel = new TranslationPanel(() => this.settings, text, {
       onProviderChange: (p) => void this.handleProviderChange(p),
@@ -148,7 +315,8 @@ export class TranslationController {
       onClose: () => this.closePanel(),
     });
     this.panel = panel;
-    panel.open(rect);
+    if (this.isPdfShell) this.showPdfBackdrop();
+    panel.open(rect, prefer);
 
     if (this.settings.aiEnabled !== false) {
       void this.startAi(text, this.targetLang());
@@ -173,7 +341,7 @@ export class TranslationController {
   private async handleCompareToggle(next: { enabled: boolean; providers: ProviderId[] }): Promise<void> {
     this.settings = { ...this.settings, compare: { ...this.settings.compare, ...next } };
     await this.persist({ compare: next });
-    if (this.text && this.rect) this.openPanel(this.text, this.rect);
+    if (this.text && this.rect) this.openPanel(this.text, this.rect, this.prefer);
   }
 
   private async handleSentenceModeChange(mode: SentenceMode): Promise<void> {
@@ -411,6 +579,10 @@ export class TranslationController {
         rect = new DOMRect(window.innerWidth / 2 - 100, 120, 200, 20);
       }
       this.openPanel(msg.text.trim(), rect);
+    }
+
+    if (msg.type === 'st:pdf-clipboard') {
+      void this.openClipboardViaShortcut();
     }
 
     if (msg.type === 'st:settings-changed') {

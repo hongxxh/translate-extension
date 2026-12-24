@@ -140,7 +140,18 @@ export class TranslationPanel {
     const closeBtn = h('button', 'st-close');
     closeBtn.title = '关闭 (Esc)';
     closeBtn.appendChild(svgIcon('M18 6L6 18M6 6l12 12', 13));
-    closeBtn.addEventListener('click', () => this.callbacks.onClose());
+    // pointerdown 即关：PDF 原生插件可能抢走 mouseup/click，等到 click 会点不动
+    closeBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onClose();
+    });
+    closeBtn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.callbacks.onClose();
+      }
+    });
 
     this.phon = h('div', 'st-phon');
     hd.appendChild(title);
@@ -250,17 +261,17 @@ export class TranslationPanel {
 
   /* --------------------------- 定位 / 生命周期 --------------------------- */
 
-  open(rect: DOMRect): void {
+  open(rect: DOMRect, prefer: 'above' | 'below' = 'above'): void {
     // 先按估算高度定位（隐藏），渲染拿到真实尺寸后再校正一次
     const w0 = this.cols ? (parseInt(this.card.style.width, 10) || 588) : 384;
     this.mount.host.style.visibility = 'hidden';
-    place(this.mount.host, rect, w0, 360, 'above');
+    place(this.mount.host, rect, w0, 360, prefer);
     this.mount.host.style.visibility = 'visible';
 
     requestAnimationFrame(() => {
       if (this.closed) return;
       const box = this.card.getBoundingClientRect();
-      place(this.mount.host, rect, box.width || w0, box.height || 340, 'above');
+      place(this.mount.host, rect, box.width || w0, box.height || 340, prefer);
     });
   }
 

@@ -16,8 +16,9 @@ export type MessageType =
   | 'ai:translate'
   | 'cache:clear'
   | 'open:options'
-  // 下面两条是 background → content 的定向消息
+  // 下面三条是 background → content 的定向消息
   | 'st:open'
+  | 'st:pdf-clipboard'
   | 'st:settings-changed';
 
 export interface MessageMap {
@@ -28,6 +29,7 @@ export interface MessageMap {
   'cache:clear': undefined;
   'open:options': undefined;
   'st:open': { text: string };
+  'st:pdf-clipboard': undefined;
   'st:settings-changed': undefined;
 }
 

@@ -8,7 +8,7 @@ Chrome 划词翻译扩展（Manifest V3）
 
 | 区块 | 来源 | 说明 |
 |---|---|---|
-| 翻译 | 七条通道可选，支持多通道并列对照（见下） | 支持单词与句子两种模板，主通道失败自动降级 |
+| 翻译 | 八条通道可选，支持多通道并列对照（见下） | 支持单词与句子两种模板，主通道失败自动降级 |
 | 有道词典 · 英汉双解 | `dict.youdao.com/jsonapi` | 音标（英/美）、词性释义、词形变化 |
 | 柯林斯高阶词典 | 有道聚合 | 带星级（★）、英文释义 + 双语例句 |
 | 双语例句 | 有道聚合 | 权威对齐例句 |
@@ -21,7 +21,11 @@ Chrome 划词翻译扩展（Manifest V3）
 
 其余：结果本地缓存 7 天、右键菜单查询、触发方式可配置（气泡 / 自动 / Alt 划词）、发音播放、**AI 区块标题就是通道入口，面板内可直接切换并立即重译**（旁边还有「单条 / 对照」形态开关，句子模式下再多一个「译文 / 对照 / 原文」开关）。
 
-## 七条翻译通道
+**Chrome 原生 PDF 预览页翻译（不跳转、不替换阅读器）**：直接打开的 PDF 链接（`xxx.pdf` 或响应头 `application/pdf` 的地址、本地 `file://` PDF）**保留在 Chrome 原生 PDF 查看器中预览**，原生选区高亮、缩放翻页都不变。由于 Chrome 原生 PDF 的文字渲染在内部 PDFium 插件层，**不向扩展暴露 DOM 文本、选区事件和右键菜单 `selectionText`**，因此鼠标一划就自动弹气泡在原生 PDF 上无法做到。本扩展采用已实测可用的方式：**在原生 PDF 预览里选中文字 → 按 `⌘C`（Windows 按 `Ctrl+C`）复制 → 扩展自动在 PDF 页面上直接弹出翻译面板**（带词典和 AI 翻译）。只有当前**聚焦且可见**的 PDF 标签页才会监听剪贴板变化，切去别的应用再切回会先重建基线，不会误翻你在外部复制的剪贴板；关掉面板后同一份剪贴板不会反复弹，复制新内容才会再次弹出。**关闭面板**：点面板右上角 `×`，或直接点 PDF 页面上的空白处即可关闭（关闭后透明点击层自动撤掉，PDF 的选区、滚动与工具栏不受影响）。也可以复制后按快捷键**立即翻译剪贴板**（默认 Mac `Ctrl+S`、Windows/Linux `Alt+S`，可在 `chrome://extensions/shortcuts` 自定义）。设置页第 9 节「PDF 预览页」可关闭「复制即自动翻译」，只保留快捷键手动触发。
+
+普通 `http/https/file` 网页的跨域子 iframe、`about:blank`/`data:` 帧照常支持划词气泡（`<240×120` 的微小 iframe 除外）。`chrome://` 与 Chrome 应用商店页属浏览器禁区无法注入。本地 `file://` 网页或 PDF 若没生效，请在 `chrome://extensions` 详情页开启「允许访问文件网址」。
+
+## 八条翻译通道
 
 不想注册任何账号时，直接用 **Chrome 内置 AI** 或 **免费机器翻译**，两者完全不需要注册。
 
@@ -33,6 +37,7 @@ Chrome 划词翻译扩展（Manifest V3）
 | **Google Cloud Translation** | 需 Google Cloud API Key | v2 Basic `?key=` 直连，前 50 万字符/月免费；多语种覆盖最广 |
 | **LibreTranslate** | 自建通常不需要 | 开源后端，可 `docker run libretranslate/libretranslate` 自建，数据自己掌握；官方公共服务需注册 Key |
 | **自定义模型（OpenAI 兼容）** | 取决于供应商 | 任何 `/chat/completions` 接口：DeepSeek / 智谱 / Moonshot / 通义 / 本地 Ollama。本地 Ollama 零注册 |
+| **WorkBuddy（本机桥接）** | 不需要 API Key | 通过本机桥接脚本调用已登录的 codebuddy CLI（默认模型 `deepseek-v4.1-flash`）；需先在本机运行 `node tools/codebuddy-bridge.mjs` |
 | **免费机器翻译** | 不需要 | MyMemory 公开接口，匿名可用，质量一般；同时作为全局降级兜底 |
 
 **选长句通道的建议**：中→英或多语种、欧洲语言优先 **DeepL**；需要术语表/风格控制走 **自定义模型**；完全离线用 Chrome 内置 AI。
@@ -57,9 +62,7 @@ Chrome 划词翻译扩展（Manifest V3）
 
 目标语言是中文时，选中中文会改译为英语 —— 这条规则在 `aiTranslate` 分发前统一算一次生效目标语言（background 的 `effectiveTargetLang`），DeepL / Azure / Google / LibreTranslate / MyMemory 与本机模型（content.js 的 `aiTargetLang`）都吃同一个结果。只在提示词里翻转是无效的：机器翻译通道读的是语言码，会把中文再译成中文，甚至直接报「原文与目标语言相同」。
 
-### 已下线
-
-腾讯翻译君 `fanyi.qq.com`（2025-04-15 关闭）、腾讯云 TMT `TextTranslate`、腾讯混元 HY-MT2 通道均已移除；`tencent` 不再出现在通道表里，旧配置里的凭据会被忽略。
+### 提示词与 Chrome 内置 AI
 
 句子与单词使用不同提示词模板：`aiTranslate` 里按「≤3 个词且 ≤40 字符」判定为单词，走词典式三行输出；否则走纯译文模板，并要求保留段落结构与标点风格。
 
@@ -80,9 +83,31 @@ Chrome 内置 AI 在**页面上下文（content script）**里调用 —— Web 
 
 切句规则按中英句末标点（`。！？；…!?;`）与换行，标点保留在原句上；超过 24 句退回整段翻译，避免一次撒出太多请求。逐句请求并发上限 4。
 
-## 安装（开发者模式）
+## 下载与安装
 
-源码是 TypeScript，需要先构建出 `dist/` 再加载：
+### 方式一：下载 ZIP 压缩包安装（推荐日常使用）
+
+1. **获取压缩包**：
+   - 从发布页 / 分发链接下载 `selecttrans-<版本号>.zip`（如 `selecttrans-2.2.0.zip`）；或在项目根目录直接取已打好的包。
+   - 自己打包：在本项目目录执行 `npm install && npm run zip`，会在**项目根目录**生成 `selecttrans-<版本号>.zip`。
+   - 注意：zip **不能直接拖进 Chrome 安装**，里面打包的是已构建好的扩展文件（`manifest.json` 在压缩包最外层），必须先解压。无需在解压目录里跑 `npm install`。
+2. **解压到固定目录**：解压到一个不会被随手移动或删除的位置，例如 `~/Extensions/selecttrans/`。后续升级要覆盖同一个目录，路径变了 Chrome 会当成新扩展分配新 ID。
+3. **在 Chrome 中加载**：
+   - 地址栏打开 `chrome://extensions`，右上角开启 **「开发者模式」**。
+   - 点击左上角 **「加载已解压的扩展程序」**，选中刚才解压的文件夹（选中的这一层里应直接能看到 `manifest.json`）。
+   - 点工具栏拼图图标，把「划词译」固定到工具栏。词典开箱即用；AI 通道默认使用本机 Chrome 内置模型或免费机器翻译，DeepL/OpenAI 等密钥在设置页自行填写。
+4. **权限与常用开关**：
+   - 跨域请求词典/翻译接口、自定义模型地址需要网站访问权限（含 `http://*/*`、`https://*/*`）；`clipboardRead` 权限用于在原生 PDF 预览页读取你复制（⌘C / Ctrl+C）的选中文本（仅在 PDF 标签页聚焦可见时读取，或用快捷键主动触发时读取）。
+   - **本地 `file://` 网页或 PDF** 若要使用，需到 `chrome://extensions` → 本扩展「详情」→ 打开 **「允许访问文件网址」**，然后刷新已打开的文件页。
+   - 若希望 PDF 内不要「复制即弹面板」，到设置页第 9 节关闭「在 Chrome 原生 PDF 预览中，选中文字复制后自动翻译」，之后用快捷键（默认 Mac `Ctrl+S`、其他平台 `Alt+S`）手动触发即可。
+5. **以后升级怎么装**：
+   - 下载新版 zip，解压后把里面的所有文件**覆盖到原来的解压目录**，回到 `chrome://extensions` 点扩展卡片上的「重新加载」。
+   - 设置、密钥与缓存都存在原扩展 ID 下，覆盖同一路径不会丢。**不要**解压到新文件夹再加载第二份（会产生两个扩展、两套划词浮标）。
+   - 如果换了路径导致扩展 ID 变了，可在旧扩展设置页第 13 节「备份与恢复」导出设置 JSON，再到新扩展里导入恢复（含密钥）。
+
+### 方式二：从源码构建后加载（开发者）
+
+源码是 TypeScript，构建产物在 `dist/`（浏览器加载的是 `dist/`，不是 `src/`）：
 
 ```bash
 npm install
@@ -91,9 +116,9 @@ npm run build          # 产出 dist/（manifest + background/content/popup/opti
 
 1. 打开 `chrome://extensions` → 右上角开启「开发者模式」
 2. 点「加载已解压的扩展程序」→ 选择 **`selecttrans/dist`**
-3. 固定到工具栏即可使用；词典功能开箱即用，无需任何配置
+3. 固定到工具栏即可使用
 
-开发时用 `npm run watch` 可监听改动增量构建，改完在扩展页点一下刷新即可。
+开发时用 `npm run watch` 可监听改动增量构建（注意 `watch` 不会重新拷贝 `manifest.json` 等静态文件，改过 `src/manifest.json` 需再跑一次 `npm run build`），改完在扩展页点「重新加载」。
 
 ## 常用命令
 
@@ -104,7 +129,7 @@ npm run build          # 产出 dist/（manifest + background/content/popup/opti
 | `npm run typecheck` | `tsc --noEmit` 类型检查 |
 | `npm test` | 构建 + 通道契约测试 + 词典解析冒烟 |
 | `npm run test:e2e` | 真实 Chromium 加载 `dist/` 跑端到端（用全局 testkit） |
-| `npm run zip` | 构建并打成可上传商店的 zip |
+| `npm run zip` | 构建并在**项目根目录**生成 `selecttrans-<版本号>.zip`（根目录直接含 `manifest.json`，可解压加载或上传商店） |
 
 ## 文件结构
 
@@ -115,7 +140,7 @@ selecttrans/
 ├── src/
 │   ├── manifest.json      # MV3 清单（路径相对 dist/ 根目录）
 │   ├── background/        # service worker
-│   │   ├── index.ts       # 消息路由 / 长连接 / 右键菜单
+│   │   ├── index.ts       # 消息路由 / 长连接 / 右键菜单 / PDF 剪贴板快捷键命令
 │   │   ├── TranslationService.ts   # 目标语言判定、缓存、降级、逐句对照
 │   │   ├── dictionary.ts  # 权威词典聚合
 │   │   └── providers/     # 每条通道一个文件 + 注册表
@@ -170,5 +195,5 @@ node test-smoke.js       # 词典解析、聚合、通道分发（会真实请�
 node test-providers.js   # 通道契约：stub fetch 断言 URL/头/body，无需密钥，可进 CI
 
 # 端到端：真实 Chromium 加载未打包扩展，验证划词气泡与面板
-testkit run tests/e2e/selection-bubble.spec.mjs --extension=.
+testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs --extension=dist
 ```

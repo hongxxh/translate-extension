@@ -6,6 +6,7 @@ import type { Settings, SettingsPatch } from '../types';
 export const DEFAULT_SETTINGS: Settings = {
   targetLang: 'zh-CN',
   trigger: 'icon', // icon | auto | alt
+  pdfAutoTranslate: true,
   aiEnabled: true,
   provider: 'chrome-ai',
   fallbackEnabled: true,
