@@ -32,7 +32,7 @@ const ENTRIES = [
   { entry: 'src/options/index.ts', outfile: 'dist/options/index.js' },
 ];
 
-/** 纯静态拷贝：manifest、图标、两个页面 */
+/** 纯静态拷贝：manifest、图标与页面（不引远程代码） */
 const STATIC = [
   ['src/manifest.json', 'dist/manifest.json'],
   ['src/popup/index.html', 'dist/popup/index.html'],
@@ -67,9 +67,10 @@ async function copyStatic() {
 async function zip() {
   const manifest = JSON.parse(await readFile(p('dist/manifest.json'), 'utf8'));
   const name = `selecttrans-${manifest.version}.zip`;
-  await rm(p('dist', name), { force: true });
-  execFileSync('zip', ['-r', '-q', '-X', name, '.', '-x', '*.DS_Store', '*__MACOSX*'], { cwd: DIST });
-  console.log('[zip] dist/' + name);
+  const out = path.join(ROOT, name);
+  await rm(out, { force: true });
+  execFileSync('zip', ['-r', '-q', '-X', out, '.', '-x', '*.DS_Store', '*__MACOSX*'], { cwd: DIST });
+  console.log('[zip] ' + out);
 }
 
 await clean();
@@ -81,6 +82,7 @@ for (const e of ENTRIES) {
     entryPoints: [p(e.entry)],
     outfile: p(e.outfile),
     ...(e.globalName ? { globalName: e.globalName } : {}),
+    ...(e.format ? { format: e.format } : {}),
   }));
 }
 

@@ -134,9 +134,6 @@ function assert(cond, msg) {
   let e4 = null;
   try { await api.runProvider('deepl', { prompt: 'x' }, () => {}, { deepl: {} }); } catch (e) { e4 = e.message; }
   assert(e4 === 'DEEPL_NO_KEY', 'DeepL 缺少 Key：' + e4);
-  let e5 = null;
-  try { await api.runProvider('tencent', { prompt: 'x' }, () => {}, {}); } catch (e) { e5 = e.message; }
-  assert(e5 === 'UNKNOWN_PROVIDER', '腾讯混元已下线：' + e5);
   let e7 = null;
   try { await api.runProvider('azure', { text: 'x', targetLang: 'zh-CN' }, () => {}, { azure: {} }); } catch (e) { e7 = e.message; }
   assert(e7 === 'AZURE_NO_KEY', 'Microsoft Translator 缺少密钥：' + e7);

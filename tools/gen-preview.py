@@ -27,7 +27,7 @@ WORD_CARD = """
     <section class="st-sec">
       <div class="st-sec-hd">
         <span class="st-badge">AI</span>
-        <select class="st-ch"><option>腾讯混元 · hy-mt2-pro</option></select>
+        <select class="st-ch"><option>自定义模型</option></select>
         <button class="st-cmp">对照</button>
         <span class="st-mode"></span>
       </div>
@@ -97,7 +97,7 @@ SENT_PARALLEL = """
             <div class="st-ai-body"><div class="st-ai-text">委员会推迟了决定，等待进一步的证据。</div></div>
           </div>
           <div class="st-col">
-            <div class="st-col-hd"><b>腾讯混元翻译</b><span class="st-col-tag"></span></div>
+            <div class="st-col-hd"><b>WorkBuddy · 本机桥接</b><span class="st-col-tag"></span></div>
             <div class="st-ai-body"><div class="st-ai-text">委员会推迟决定，等待进一步证据。</div></div>
           </div>
           <div class="st-col">
@@ -130,13 +130,13 @@ PARALLEL_ERR = """
       <div class="st-ai-body">
         <div class="st-ai-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
           <div class="st-col">
-            <div class="st-col-hd"><b>腾讯混元翻译</b><span class="st-col-tag"></span></div>
+            <div class="st-col-hd"><b>WorkBuddy · 本机桥接</b><span class="st-col-tag"></span></div>
             <div class="st-ai-body"><div class="st-ai-text">隐私不是我所仅仅有权享有的东西，它是绝对的前提。</div></div>
           </div>
           <div class="st-col">
             <div class="st-col-hd"><b>DeepL</b><span class="st-col-tag">失败</span></div>
             <div class="st-ai-body">
-              <div class="st-ai-err"><b>翻译失败：</b>未填写 DeepL 的 Auth Key（设置页第 5 节）</div>
+              <div class="st-ai-err"><b>翻译失败：</b>未填写 DeepL 的 Auth Key（设置页第 3 节）</div>
               <button class="st-act">打开设置并授权</button>
             </div>
           </div>
@@ -192,9 +192,9 @@ html = f"""<!DOCTYPE html>
   </div>
 
   <div class="demo">
-    <div class="demo-hd">句子 · 并列 3 列（本地模型 + 腾讯混元 + DeepL）</div>
+    <div class="demo-hd">句子 · 并列 3 列示例（本地模型 + WorkBuddy 本机桥接 + DeepL）</div>
     <div class="st-host">{SENT_PARALLEL}</div>
-    <div class="demo-note">默认就是这三列：本地模型排第一，零配置离线可用，永远是保底那张牌；后面跟两个云端通道。面板宽度按列数算（每列 252px），三列 816px，窄屏会收缩到视口宽度。标题栏的「单条」可以随时切回上一种形态。</div>
+    <div class="demo-note">这里是三列示例，实际列数按设置页勾选的通道数渲染：第一列本地模型在本机页面上下文直接跑，其余远程/桥接通道并发请求。面板宽度按列数算（每列 252px），三列 816px，窄屏会收缩到视口宽度。标题栏的「单条」可以随时切回上一种形态。</div>
   </div>
 
   <div class="demo">

@@ -165,12 +165,25 @@ function handleInstalled(): void {
   createMenu();
 }
 
+/** 全局快捷键：Chrome 原生 PDF 插件会把焦点关在插件里，只有 commands 能在浏览器层稳定收到。 */
+function handleCommand(command: string): void {
+  if (command !== 'pdf-translate') return;
+  chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
+    const tab = tabs && tabs[0];
+    if (!tab || !tab.id) return;
+    chrome.tabs.sendMessage(tab.id, { type: 'st:pdf-clipboard' }).catch(() => {});
+  }).catch(() => {});
+}
+
 /** 挂上所有监听。service worker 里自动调用；测试环境（vm）里不调用。 */
 export function attach(): void {
   chrome.runtime.onMessage.addListener(handleMessage);
   chrome.runtime.onConnect.addListener(handleConnect);
   chrome.runtime.onInstalled.addListener(handleInstalled);
   chrome.contextMenus.onClicked.addListener(handleMenuClick);
+  if (chrome.commands && chrome.commands.onCommand) {
+    chrome.commands.onCommand.addListener(handleCommand);
+  }
 }
 
 const inServiceWorker = typeof chrome !== 'undefined'

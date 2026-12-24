@@ -5,6 +5,11 @@
      2) 跨行选区末尾落在下一行行首 —— 最后一个 client rect 是零宽的，旧版直接放弃；
      3) 点中气泡要能真的打开面板（命中区够大、不被 mousedown 提前撤掉）。 */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 export const meta = { name: 'selecttrans · 划词气泡' };
 
 const HTML = `<!doctype html>
@@ -138,6 +143,86 @@ export default async function (t) {
 
     await page.keyboard.press('Escape');
     await waitFor(async () => (await panelBox(page)) === null, { timeout: 3000, message: 'Esc 关闭面板' });
+  }
+
+  /* 在任意 Page 或 Frame 里选中目标段落并等它的气泡出现 */
+  const readyIn = (frame) => waitFor(
+    () => frame.evaluate(() => document.documentElement.getAttribute('data-st-ready') === '1').catch(() => false),
+    { timeout: 8000, message: `子文档注入完成 (${frame.url()})` },
+  );
+  const selectIn = async (frame, selector) => {
+    await frame.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const s = window.getSelection();
+      s.removeAllRanges();
+      s.addRange(range);
+    }, selector);
+    const tip = await waitFor(() => tipBox(frame), { timeout: 4000, message: `${selector} 的气泡出现` });
+    expect.equal(tip.text, '译', `${frame.url()} 的气泡上写着「译」`);
+    return tip;
+  };
+
+  /* ------- 场景 5：跨域子 iframe 与 data: iframe 里也能出气泡 ------- */
+  log('场景 5 · 跨域 iframe / data: iframe 覆盖');
+  const subHtml = '<!doctype html><html><body style="margin:0;font:16px/1.8 sans-serif"><p id="sub-text">Cross origin frame bubble works nicely.</p></body></html>';
+  const subServer = await serve({ title: 'sub-frame', body: subHtml });
+  {
+    const handle = await page.evaluateHandle((src) => {
+      const f = document.createElement('iframe');
+      f.id = 'cross-frame';
+      f.src = src;
+      f.style.cssText = 'position:fixed;left:0;top:0;width:800px;height:300px;border:0;z-index:1';
+      document.body.appendChild(f);
+      return f;
+    }, subServer.url);
+    const crossFrame = await handle.contentFrame();
+    await readyIn(crossFrame);
+    await selectIn(crossFrame, '#sub-text');
+    await page.keyboard.press('Escape');
+    await handle.dispose();
+
+    const dataHtml = '<!doctype html><p id="data-text">Data frame bubble works nicely too.</p>';
+    const dataHandle = await page.evaluateHandle((src) => {
+      const f = document.createElement('iframe');
+      f.id = 'data-frame';
+      f.src = src;
+      f.style.cssText = 'position:fixed;left:0;top:0;width:800px;height:300px;border:0;z-index:1';
+      document.body.appendChild(f);
+      return f;
+    }, 'data:text/html;charset=utf-8,' + encodeURIComponent(dataHtml));
+    const dataFrame = await dataHandle.contentFrame();
+    await readyIn(dataFrame);
+    await selectIn(dataFrame, '#data-text');
+    await page.keyboard.press('Escape');
+    await dataHandle.dispose();
+
+    // 过小的 iframe 不应挂控制器
+    await page.evaluate(() => {
+      const f = document.createElement('iframe');
+      f.id = 'tiny-frame';
+      f.srcdoc = '<p>tiny</p>';
+      f.style.cssText = 'width:100px;height:60px';
+      document.body.appendChild(f);
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const tiny = await (await page.locator('#tiny-frame').elementHandle()).contentFrame();
+    expect.equal(await tiny.evaluate(() => document.documentElement.getAttribute('data-st-ready')), null, '过小 iframe 不挂监听');
+  }
+  await subServer.close();
+
+  /* ------- 场景 6：file:// 本地网页划词出气泡 ------- */
+  log('场景 6 · file:// 本地网页');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-file-e2e-'));
+  try {
+    const filePath = path.join(tmpDir, 'page.html');
+    fs.writeFileSync(filePath, '<!doctype html><html><body><p id="file-text">Local file page bubble works.</p></body></html>');
+    await page.goto(pathToFileURL(filePath).href, { waitUntil: 'domcontentloaded' });
+    await readyIn(page.mainFrame());
+    await selectIn(page.mainFrame(), '#file-text');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
   log('浏览器日志：\n' + (logs.text() || '（无）'));

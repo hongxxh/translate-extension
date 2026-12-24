@@ -75,6 +75,8 @@ export interface SourceSettings {
 export interface Settings {
   targetLang: string;
   trigger: TriggerMode;
+  /** Chrome 原生 PDF 预览页：选中文字按 ⌘C/Ctrl+C 复制后自动弹出翻译（仅当前聚焦的 PDF 标签页监听） */
+  pdfAutoTranslate: boolean;
   aiEnabled: boolean;
   provider: ProviderId;
   /** 主通道失败时降级到 free-mt */
