@@ -12,9 +12,9 @@ import { runChromeAi } from './providers/ChromeAiProvider';
 import { fetchSettings, lookup, saveSettings } from '../shared/messaging/client';
 import { AI_PORT } from '../shared/messaging/protocol';
 import type { AiPortEvent } from '../shared/messaging/protocol';
-import { mergeSettings } from '../shared/storage/settings';
+import { applyPatch, mergeSettings } from '../shared/storage/settings';
 import { PROVIDER_LABELS } from '../shared/constants';
-import { isSentenceText, isWordLike } from '../shared/text';
+import { isSentenceText, isWordText } from '../shared/text';
 import type {
   ProviderId,
   SentenceMode,
@@ -312,6 +312,7 @@ export class TranslationController {
       onProviderChange: (p) => void this.handleProviderChange(p),
       onCompareToggle: (next) => void this.handleCompareToggle(next),
       onSentenceModeChange: (mode) => void this.handleSentenceModeChange(mode),
+      onLookupWord: (word, rect) => this.openPanel(word, rect, this.prefer),
       onClose: () => this.closePanel(),
     });
     this.panel = panel;
@@ -331,16 +332,28 @@ export class TranslationController {
 
   private async handleProviderChange(provider: ProviderId): Promise<void> {
     this.settings = { ...this.settings, provider };
-    // 当前是句子时，同时把「句子专用通道」改掉，否则下拉看起来没生效
+    // 当前是句子且已勾专用通道时，同步改写为这一条，否则面板下拉看起来没生效
     const patch: SettingsPatch = { provider };
-    if (this.text && isSentenceText(this.text)) patch.sentence = { provider };
+    const sentPicked = this.settings.sentence && Array.isArray(this.settings.sentence.providers)
+      ? this.settings.sentence.providers : [];
+    if (this.text && isSentenceText(this.text) && sentPicked.length) {
+      patch.sentence = { providers: [provider], provider };
+    }
     await this.persist(patch);
     if (this.text) void this.startAi(this.text, this.targetLang());
   }
 
   private async handleCompareToggle(next: { enabled: boolean; providers: ProviderId[] }): Promise<void> {
-    this.settings = { ...this.settings, compare: { ...this.settings.compare, ...next } };
-    await this.persist({ compare: next });
+    // 第 1 节 compare 只管单词，第 8 节 sentence.providers 只管句子，互不串写
+    if (this.text && isSentenceText(this.text)) {
+      const providers = next.enabled ? next.providers : [];
+      const patch: SettingsPatch = { sentence: { providers, provider: providers.length === 1 ? providers[0] : 'follow' } };
+      this.settings = applyPatch(this.settings, patch);
+      await this.persist(patch);
+    } else {
+      this.settings = { ...this.settings, compare: { ...this.settings.compare, ...next } };
+      await this.persist({ compare: next });
+    }
     if (this.text && this.rect) this.openPanel(this.text, this.rect, this.prefer);
   }
 
@@ -384,11 +397,12 @@ export class TranslationController {
 
   /* --------------------------- 翻译 --------------------------- */
 
-  /** 实际使用的通道：句子可以单独指定一条，不跟随主通道 */
+  /** 实际使用的通道：句子若只勾了一条专用通道，就不跟随主通道 */
   private effectiveProvider(text: string): ProviderId {
     const sc = this.settings.sentence || {};
-    if (text && isSentenceText(text) && sc.provider && sc.provider !== 'follow') {
-      return PROVIDER_LABELS[sc.provider as ProviderId] ? (sc.provider as ProviderId) : this.settings.provider;
+    const picked = Array.isArray(sc.providers) ? sc.providers : [];
+    if (text && isSentenceText(text) && picked.length === 1) {
+      return PROVIDER_LABELS[picked[0] as ProviderId] ? (picked[0] as ProviderId) : this.settings.provider;
     }
     return this.settings.provider;
   }
@@ -415,7 +429,7 @@ export class TranslationController {
 
     const port = chrome.runtime.connect({ name: AI_PORT });
     this.port = port;
-    const isWord = isWordLike(text);
+    const isWord = isWordText(text);
     let gotEvent = false; // 收到过任何回推事件才算这条连接真正可用
 
     // 连接失败（后台未就绪 / 扩展重载后旧页面残留）必须读掉 runtime.lastError，
@@ -486,12 +500,12 @@ export class TranslationController {
 
     // 句子可能单独指定了通道，这里要与 background 的判定保持一致
     const provider = this.effectiveProvider(text);
-    const cmp = compareList(this.settings);
+    const cmp = compareList(this.settings, text);
     const cols = panel.columns;
 
     // 并列对照：每列一个通道，各写各的，互不覆盖
     if (cmp && cols) {
-      const isWord = isWordLike(text);
+      const isWord = isWordText(text);
 
       cols.forEach((c) => {
         c.tag.textContent = '';
@@ -541,7 +555,7 @@ export class TranslationController {
       try {
         ok = await runChromeAi(text, targetLang, (t) => {
           if (!isCurrent()) return;
-          panel.showText(t, { isWord: isWordLike(text) });
+          panel.showText(t, { isWord: isWordText(text) });
         });
       } catch (err) {
         // 本机通道超时/取消就结束，不再自动触发另一轮后台翻译

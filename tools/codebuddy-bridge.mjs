@@ -8,7 +8,8 @@
 
    协议：
      GET  /health    -> {ok:true}
-     POST /translate -> 入参 {text, targetLang}，出参 {ok:true,text} 或 {ok:false,error}
+     POST /translate -> 入参 {text, targetLang, kind?}（kind='word' 出三行词典格式），
+                       出参 {ok:true,text} 或 {ok:false,error}
                        入参 {sentences:[...], targetLang} 为逐句批量：
                        CLI 一次调用逐行翻，行数对齐则出参带 texts 数组，否则 texts 为 null
 */
@@ -203,7 +204,9 @@ function runCli(prompt, signal) {
       try {
         parsed = JSON.parse(out);
       } catch {
-        finish(reject, new Error('CLI 输出不是 JSON：' + out.trim().slice(0, 300)));
+        // CLI 遇到登录失效/限流时可能以退出码 0 结束、stdout 为空，真正原因在 stderr
+        const detail = (out.trim() || err.trim()).slice(0, 300);
+        finish(reject, new Error('CLI 输出不是 JSON' + (detail ? '：' + detail : '（stdout 与 stderr 均为空）')));
         return;
       }
       const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -298,12 +301,12 @@ const server = http.createServer(async (req, res) => {
       // 逐句批量：N 行一次调用，要求输出同样 N 行；行数不齐就只回整段 text，texts 置 null
       if (Array.isArray(body.sentences) && body.sentences.length > 0) {
         if (body.sentences.length > MAX_SENTENCES) throw new Error('单次最多翻译 24 句');
-        const sentences = body.sentences.map((s) => String(s).trim()).filter(Boolean);
+        const sentences = body.sentences.map((s) => String(s).replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
         if (sentences.length !== body.sentences.length) throw new Error('sentences 含空句');
         const prompt = '你是翻译引擎，只输出译文本身，不要任何解释或前后缀。'
           + '下面给你 ' + sentences.length + ' 行文本（用换行分隔），请逐行翻译成' + lang + '。'
           + '要求：输出同样 ' + sentences.length + ' 行，每行一条译文，保持原有顺序；'
-          + '不要编号，不要合并行，不要输出空行，除译文外不要输出任何内容。'
+          + '保留原句语气与标点风格；不要编号，不要合并行，不要输出空行，除译文外不要输出任何内容。'
           + '文本：\n' + sentences.join('\n');
         const out = await schedule(() => runCli(prompt, controller.signal), controller.signal);
         const texts = out.split('\n').map((l) => l.trim().replace(/^\d+[.、:：]\s*/, ''))
@@ -315,8 +318,15 @@ const server = http.createServer(async (req, res) => {
 
       const text = String(body.text || '').trim();
       if (!text) throw new Error('没有可翻译的文本');
-      const prompt = '你是翻译引擎，只输出译文本身，不要任何解释或前后缀。'
-        + '把以下文本翻译成' + lang + '：' + text;
+      // kind='word' 走词典三行格式（与面板逐行高亮对应）；句子保留换行/段落，只出译文
+      const prompt = body.kind === 'word'
+        ? '你是专业词典与翻译引擎。请处理下面这个词或短语，翻译为' + lang + '。\n'
+          + '严格按以下格式输出，不要任何多余说明、不要 Markdown 标题：\n'
+          + '第1行：最贴切的译文\n'
+          + '第2行：词性 + 简明释义；有多个常见义项时用 ① ② ③ 并列\n'
+          + '第3行：一个例句 + 对照译文，格式「例句 | 对照」\n\n原文：' + text
+        : '你是翻译引擎，只输出译文本身，不要任何解释或前后缀。'
+          + '把以下文本翻译成' + lang + '，完整保留原文的换行与段落结构：\n' + text;
       const out = await schedule(() => runCli(prompt, controller.signal), controller.signal);
       respond(res, 200, { ok: true, text: out });
     } catch (e) {

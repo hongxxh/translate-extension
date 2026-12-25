@@ -137,8 +137,19 @@ export function isWordLike(text: string): boolean {
   return text.split(/\s+/).filter(Boolean).length <= 3 && text.length <= 40;
 }
 
-/** 句子判定：足够长，或含 5 个以上词（中文无空格靠长度兜底） */
+/** 句子判定：足够长、含 5 个以上词，或「有实义内容 + 句末标点」的短句。
+    content（选句子专用通道 / 面板句子开关）与 background（kind 与逐句对照）
+    必须共用这一条判定，否则短句会被当成单词走词典格式、绕过 sentence.provider。 */
 export function isSentenceText(text: string): boolean {
   const s = String(text || '').trim();
-  return s.length >= 20 || s.split(/\s+/).filter(Boolean).length >= 5;
+  const words = s.split(/\s+/).filter(Boolean).length;
+  if (s.length >= 20 || words >= 5) return true;
+  const cjk = (s.match(/[\u4e00-\u9fff]/g) || []).length;
+  const endsStop = /(?:[。！？!?]|\.)(?:["'”’)\]]*)$/.test(s) && !/\b[A-Za-z]\.[A-Za-z]+\.$/.test(s);
+  return endsStop && (words >= 2 || cjk >= 4);
+}
+
+/** 词典式单词/短语判定：像单词且不是带句末标点的短句 */
+export function isWordText(text: string): boolean {
+  return isWordLike(text) && !isSentenceText(text);
 }

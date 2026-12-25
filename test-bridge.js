@@ -14,8 +14,19 @@ const shim = path.join(temp, 'node-language-shim.cjs');
 fs.writeFileSync(shim, `const fs = require('fs');\nfs.appendFileSync(${JSON.stringify(shimLog)}, String(process.pid) + '\\n');\n`);
 const port = 36000 + Math.floor(Math.random() * 1000);
 const cli = path.join(temp, 'codebuddy');
+const promptLog = path.join(temp, 'prompts.jsonl');
 fs.writeFileSync(cli, `#!/usr/bin/env node
 const fs = require('fs');
+const args = process.argv.slice(2);
+const prompt = args[args.indexOf('-p') + 1] || '';
+if (prompt.includes('quick-ok')) {
+  fs.appendFileSync(${JSON.stringify(promptLog)}, JSON.stringify(prompt) + '\\n');
+  const result = prompt.includes('2 行文本')
+    ? '第一句译文\\n第二句译文'
+    : (prompt.includes('第1行') ? '你好\\ninterj. 你好\\nHello | 你好' : '你好，世界。');
+  process.stdout.write(JSON.stringify([{ type: 'result', result }]));
+  process.exit(0);
+}
 fs.appendFileSync(${JSON.stringify(pidFile)}, String(process.pid) + '\\n');
 setInterval(() => {}, 1000);
 `, { mode: 0o755 });
@@ -38,13 +49,13 @@ bridge.stdout.on('data', (d) => { bridgeLog += d; });
 bridge.stderr.on('data', (d) => { bridgeLog += d; });
 
 const controllers = new Set();
-function translate() {
+function translate(payload) {
   const controller = new AbortController();
   controllers.add(controller);
   const request = fetch(`http://127.0.0.1:${port}/translate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: 'hello', targetLang: 'zh-CN' }),
+    body: JSON.stringify(payload || { text: 'hello', targetLang: 'zh-CN' }),
     signal: controller.signal,
   }).then(async (res) => ({ status: res.status, body: await res.json() }));
   return { controller, request };
@@ -109,6 +120,20 @@ function alive(pid) {
     const secondPid = pids()[1];
     await waitFor(() => !alive(secondPid), '总超时后 CLI 未被终止');
     console.log('  ok  : 总超时返回 504 并终止 CLI');
+
+    const wRes = await translate({ text: 'quick-ok serendipity', targetLang: 'zh-CN', kind: 'word' }).request;
+    assert.strictEqual(wRes.status, 200);
+    assert.strictEqual(wRes.body.text, '你好\ninterj. 你好\nHello | 你好');
+    const sRes = await translate({ text: 'quick-ok line1\nline2', targetLang: 'zh-CN', kind: 'sentence' }).request;
+    assert.strictEqual(sRes.body.text, '你好，世界。');
+    const bRes = await translate({ sentences: ['quick-ok first\npart', 'second'], targetLang: 'zh-CN' }).request;
+    assert.deepStrictEqual(bRes.body.texts, ['第一句译文', '第二句译文']);
+    const prompts = fs.readFileSync(promptLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(prompts[0].includes('第1行') && prompts[0].includes('词典'), 'word 走词典三行提示');
+    assert.ok(prompts[1].includes('完整保留原文的换行与段落结构') && !prompts[1].includes('第1行'), 'sentence 走保留换行提示');
+    assert.ok(prompts[2].includes('2 行文本') && prompts[2].endsWith('quick-ok first part\nsecond'),
+      '批量句内换行被压成空格且按行对齐');
+    console.log('  ok  : kind=word / kind=sentence / 批量三种提示词与响应格式正确');
     console.log('全部通过');
   } catch (err) {
     console.error('  FAIL:', err && err.stack ? err.stack : err);

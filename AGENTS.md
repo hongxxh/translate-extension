@@ -73,7 +73,7 @@ MV3 v2.2.0。`permissions`: `storage`、`contextMenus`、`clipboardRead`（不�
 
 ### background 侧要点
 - `TranslationService.runOnce`：缓存键 `'ai:' + hashStr(provider|targetLang|kind|text)`；主通道普通失败且 `allowFallback` 时降级 `free-mt`；`TIMEOUT` / `ABORTED` 直接终止，**禁止降级或逐句重试**；只缓存翻译结果，默认 `settings.cacheDays` 天。
-- `aiTranslate`：单词判定用 `isWordLike`（≤3 词且 ≤40 字符）；目标语言统一过 `effectiveTargetLang`；句子可单独指定通道（`sentence.provider !== 'follow'`，**仅在调用方未显式传 `req.provider` 时生效**——并列对照每列有自己的通道，不能被句子通道覆盖）；`sentence.mode === 'bilingual'` 且 `perSentence` 时走 `splitSentences` + `mapLimit(4)` 逐句翻译并回传 `pairs`。
+- `aiTranslate`：单词/句子判定统一用 shared `isWordText` / `isSentenceText`（`isWordLike` ≤3 词 ≤40 字符，但带句末标点且 ≥2 词或 ≥4 个汉字的短句也算句子，`hello.`/`e.g.` 仍算单词）；content 的 `effectiveProvider` / `TranslationPanel` / background 的 `kindOf` 必须共用同一判定，否则短句会绕过 `sentence.providers` 并套词典提示词。目标语言统一过 `effectiveTargetLang`；句子专用通道是复选框组 `sentence.providers`（0/1/≥2 条 → 跟随第 1 节主通道 / 单通道 / 句子并列对照，**完全不回落到第 1 节 `compare` 并列**；单条通道**仅在调用方未显式传 `req.provider` 时生效**——content 长连接已把 `effectiveProvider(text)` 作为 `req.provider` 传入，并列对照每列有自己的通道不能被句子通道覆盖）；`sentence.mode === 'bilingual'` 且 `perSentence` 时优先走 `impl.translateMany` 批量、失败回落 `splitSentences` + `mapLimit(4)` 逐句翻译并回传 `pairs`。
 - `aiTranslateParallel`：`PARALLEL_ALLOWED = deepl/azure/google/libre/openai/workbuddy/free-mt`，列数 = 面板勾选数（不截断，截断会出现永远转圈的列），**强制 `fallback:false, noPairs:true`**。
 - 所有远程 `fetch` 走 `shared/async.ts`：单请求 20s、词典 12s；长连接和连通性测试有 45s 总 deadline，重复 `start` / 断连会取消旧任务。
 - 长连接只接 `port.name === 'ai'`，`start` 后回推 `chan` / `partial` / `done` / `error`；并列模式不发 `done`（主容器是 grid，清它会把两列一起抹掉）。
@@ -94,12 +94,12 @@ MV3 v2.2.0。`permissions`: `storage`、`contextMenus`、`clipboardRead`（不�
 
 ### 设置结构 `DEFAULT_SETTINGS`（`src/shared/storage/settings.ts`）
 顶层：`targetLang`、`trigger`、`pdfAutoTranslate`（默认 `true`）、`aiEnabled`、`provider`、`fallbackEnabled`、`minLen`、`maxLen`、`cacheDays`
-分组：`openai{baseUrl,apiKey,model}`、`deepl{apiKey}`、`azure{apiKey,region}`、`google{apiKey}`、`libre{baseUrl,apiKey}`、`workbuddy{baseUrl}`（本机桥接，默认 `http://127.0.0.1:34578`）、`sentence{provider,mode,perSentence,dict}`、`compare{enabled,providers}`（默认 `chrome-ai + deepl`）、`sources{youdao,collins,sentences,wiktionary,freedict,ydsimple}`
+分组：`openai{baseUrl,apiKey,model}`、`deepl{apiKey}`、`azure{apiKey,region}`、`google{apiKey}`、`libre{baseUrl,apiKey}`、`workbuddy{baseUrl}`（本机桥接，默认 `http://127.0.0.1:34578`）、`sentence{provider,providers,mode,perSentence,dict}`（`providers: ProviderId[]` 是第 8 节复选框组：0 项跟随主通道、1 项单通道、≥2 项句子并列对照；`mergeSettings` 会把旧版 `provider` 自动迁移为 `providers`）、`compare{enabled,providers}`（默认 `chrome-ai + deepl`）、`sources{youdao,collins,sentences,wiktionary,freedict,ydsimple}`
 
 ### `src/options/index.ts`
 13 节：1 通道 / 2 自定义模型 / 3 DeepL / 4 Azure / 5 Google / 6 LibreTranslate / 7 WorkBuddy（本机桥接）/ 8 句子翻译 / 9 翻译行为 / 10 词典来源 / 11 连通性测试 / 12 使用要点 / 13 备份与恢复（导出/导入整份设置 JSON，含凭据；换扩展 ID 重装后恢复用）。
-`CARD_OF` + `applyProvider` 按所选通道显隐凭据卡片；`loadSettings` 回显；`bind` 里每个控件各自 `settings:set`；`runTest` 走 `ai:translate`。
-DOM 契约（改 id 必须同步两边）：`provider`、`openaiCard/deeplCard/azureCard/googleCard/libreCard/workbuddyCard`、`azKey/azRegion`、`ggKey`、`lbBase/lbKey`、`wbBase`、`sentProvider/sentMode/sentPerSentence/sentDict`、`src-youdao/collins/sentences/wiktionary/freedict/ydsimple`、`aiEnabled`、`pdfAutoTranslate`、`testInput/runTest/testOut`、`cmpEnabled/cmpPick`、`exportSettings/importSettings/importFile/backupOut`。
+`CARD_OF`（8 个通道各对应一张卡片，含无凭据的 `chromeAiCard` / `freeMtCard`）+ `applyProvider` 按所选通道显隐卡片，**并把 `providerField`（主通道下拉）移入该卡片顶部的 `.provider-slot`**（下拉紧挨下方凭据输入框，初始落点是隐藏的 `#providerHomeSlot`），同时更新 `providerHint`；`loadSettings` 回显；`bind` 里每个控件各自 `settings:set`；`runTest` 走 `ai:translate`。
+DOM 契约（改 id 必须同步两边）：`provider`、`providerField`、`providerHint`、`chromeAiCard/freeMtCard`、`openaiCard/deeplCard/azureCard/googleCard/libreCard/workbuddyCard`、`azKey/azRegion`、`ggKey`、`lbBase/lbKey`、`wbBase`、`sentPick/sentMode/sentPerSentence/sentDict`（第 8 节专用通道是复选框组 `#sentPick`，已无 `#sentProvider` 下拉）、`src-youdao/collins/sentences/wiktionary/freedict/ydsimple`、`aiEnabled`、`pdfAutoTranslate`、`testInput/runTest/testOut`、`cmpEnabled/cmpPick`、`exportSettings/importSettings/importFile/backupOut`。
 
 ### `src/popup/index.ts`
 `provider` 下拉 8 项、目标语言、触发方式、并列对照、词典来源（6 项）、设置、清缓存。`KEY_OF` 判断当前通道是否缺密钥 → `renderAuth` 显示状态点与提示。
@@ -115,7 +115,7 @@ npm run build         # esbuild → dist/
 node test-providers.js   # 通道契约 + 超时/取消/防循环：stub fetch，无需密钥
 node test-bridge.js      # 假 CLI：排队超时、断连 kill、总超时 kill，不消耗模型凭据
 node test-smoke.js       # 解析冒烟：真实请求有道 / Wiktionary / MyMemory
-testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs --extension=dist
+testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs tests/e2e/compare-isolation.spec.mjs tests/e2e/dict-dblclick.spec.mjs --extension=dist
 ```
 
 - 必须**贴出验证日志**，不允许凭感觉说"完成了"。
@@ -127,6 +127,7 @@ testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e
   - `DEFAULT_SETTINGS` 字段（含 `sentence` / `compare` / `sources` 子结构）
   - 翻译通道的增删（`PROVIDERS` 注册表、`PARALLEL_ALLOWED`）
   - Shadow DOM 宿主 id（`st-root-host` / `st-root-host-tip`）与面板 CSS 类名
+- 词典区双击取词：`TranslationPanel.appendLookupText` 把 `.st-def-t` / `.st-ex-en` / `.st-sent-en` 里的英文单词拆成 `.st-lookup-word` span（`cursor:pointer` + 悬停高亮下划线，`title="双击查词"`；中文与 `n.` 等缩写不包），`TranslationPanel.handleDictDblClick` + `wordAtPoint`（Chrome 在 `dblclick` 派发时选区尚未落定，且 Shadow DOM 下 `caretRangeFromPoint` 退回宿主外，必须用 Range 矩形命中单词），回调 `onLookupWord` → `TranslationController.openPanel`；由 `tests/e2e/dict-dblclick.spec.mjs` 守住（含可点击光标与悬停高亮断言）
   - options / popup 里被 `$()` 取用的 DOM id
   - testkit 相关契约（如 `data-st-ready` 就绪标记）
 - `selection-bubble.spec.mjs` 守着三个历史 bug：贴顶选区气泡被顶出视口（负 top）、跨行选区末尾零宽 rect、气泡命中区太小点不中；外加句子显示方式开关。改 `content/selection/` 或 `content/ui/` 的定位逻辑后这个 spec 必须过。
@@ -154,10 +155,10 @@ npm run zip   # = npm run build + 在项目根目录生成 selecttrans-<version>
 
 - 八个通道：`chrome-ai`（页面上下文）/ `deepl` / `azure` / `google` / `libre` / `openai` / `workbuddy`（本机桥接）/ `free-mt`。并列对照只允许远程通道（`PARALLEL_ALLOWED` 含 `libre`），且**不做 free-mt 兜底**，否则两列会显示同一结果。
 - `workbuddy` 走本机 `codebuddy` CLI：MV3 service worker 不能起子进程，由 `tools/codebuddy-bridge.mjs`（Node HTTP，`127.0.0.1:34578`，POST `/translate` `{text,targetLang}` → `{ok,text}`）spawn `codebuddy -p … --output-format json`（取数组里 `type==='result'` 的 `result` 字段）。防循环调用：CLI 以 `--tools ""`（禁用全部工具，纯文本生成）+ `--setting-sources user` 运行；桥接限制 2 个运行 / 8 个排队，排队 30s、总请求 180s（含排队与 CLI），断连或超时都会出队/kill。模型默认 `deepseek-v4.1-flash`，env `ST_BRIDGE_MODEL` 可换。桥接没起时报 `WORKBUDDY_BRIDGE_DOWN`。桥接脚本用独立空目录做 cwd，避免 CLI 加载项目记忆白花积分。
-- `workbuddy` 支持逐句对照（句子显示方式=逐句双语 + 按句拆分）：Provider 可选实现 `translateMany(texts, targetLang, settings, signal)`，桥接协议 `{sentences:[...]}` → `{ok,text,texts:[...]}`（行数不齐时 `texts` 为 null）。`aiTranslate` 的逐句分支优先走批量（一次 CLI 调用整段逐行翻），普通批量失败/不齐自动回落逐句 `runOnce` 循环；`TIMEOUT` / `ABORTED` 不回落。
+- `workbuddy` 支持句子专用通道与逐句对照（句子显示方式=逐句双语 + 按句拆分）：Provider 可选实现 `translateMany(texts, targetLang, settings, signal)`，桥接协议 `{sentences:[...]}` → `{ok,text,texts:[...]}`（句内换行在 Provider 与桥接两侧都压成空格保证按行对齐；行数不齐时 `texts` 为 null）。单句请求带 `kind`，桥接按 `kind==='word'` 出三行词典格式、其余按保留换行/段落的纯译文格式输出。`aiTranslate` 的逐句分支优先走批量（一次 CLI 调用整段逐行翻），普通批量失败/不齐自动回落逐句 `runOnce` 循环；`TIMEOUT` / `ABORTED` 不回落。
 - `chrome-ai` 只能在 content 侧调用；background 侧的 `ChromeAiProvider` 直接抛 `CHROME_AI_PAGE_ONLY`。
 - 「原文已是中文时自动改译英语」必须在分发前统一算目标语言（shared `effectiveTargetLang`，两侧共用同一份）；只在 prompt 里翻转会让机器翻译通道照旧译成中文、甚至报 `FREE_MT_SAME_LANG`。
-- 句子默认不查词典；句子可单独指定通道；并列模式下不产生逐句对照对（`noPairs`）。
+- 句子默认不查词典；第 1 节 `compare` 只管单词并列，第 8 节 `sentence.providers` 只管句子（0/1/≥2 条 → 跟随第 1 节主通道单条 / 单通道 / 句子并列对照），两节互不回落、面板「单条/对照」按钮也不串写（`compareList(settings, text)`、`TranslationPanel.buildCompareToggle`、`TranslationController.startAi/handleCompareToggle` 必须一致；由 `tests/e2e/compare-isolation.spec.mjs` 守住）；并列模式下不产生逐句对照对（`noPairs`）。
 - 有道 `jsonapi` / 有道 `suggest`、freedictionaryapi.com、MyMemory 均为非官方/有限额接口，失效时要能安全降级。
 - 词典区块（柯林斯、词形、英英、双语例句）一律默认展开，`block.collapsed` 只表示「可折叠」，不再表示「初始收起」。
 

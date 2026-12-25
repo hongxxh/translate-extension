@@ -51,6 +51,8 @@ export interface WorkbuddySettings {
 
 export interface SentenceSettings {
   provider: SentenceProviderId;
+  /** 句子专用通道复选框组：0 项跟随主通道，1 项单通道，≥2 项句子并列对照 */
+  providers: ProviderId[];
   mode: SentenceMode;
   /** 按句拆分后逐句翻译（对照模式更整齐，也更容易缓存命中） */
   perSentence: boolean;

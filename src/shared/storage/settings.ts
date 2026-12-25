@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   workbuddy: { baseUrl: 'http://127.0.0.1:34578' },
   sentence: {
     provider: 'follow',
+    providers: [],
     mode: 'target',
     perSentence: true,
     dict: false,
@@ -57,6 +58,12 @@ export function mergeSettings(raw: unknown): Settings {
     out.compare.providers = DEFAULT_SETTINGS.compare.providers.slice();
   }
   out.sentence = { ...DEFAULT_SETTINGS.sentence, ...(s.sentence || {}) };
+  // 旧版 sentence.provider 迁移到复选框组 providers（原始设置里没有 providers 字段才算旧版）
+  if (!Array.isArray((s.sentence || {}).providers)) {
+    out.sentence.providers = out.sentence.provider && out.sentence.provider !== 'follow'
+      ? [out.sentence.provider] : [];
+  }
+  out.sentence.providers = out.sentence.providers.filter((p, i, arr) => arr.indexOf(p) === i);
 
   const bag = out as unknown as Record<CredentialGroup, Record<string, unknown>>;
   for (const group of CREDENTIAL_GROUPS) {

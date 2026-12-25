@@ -29,12 +29,31 @@ export interface PanelCallbacks {
   onCompareToggle: (next: { enabled: boolean; providers: ProviderId[] }) => void;
   /** 句子显示方式循环切换 */
   onSentenceModeChange: (mode: SentenceMode) => void;
+  /** 双击词典区某个单词，切换成该词的翻译 */
+  onLookupWord: (word: string, rect: DOMRect) => void;
   onClose: () => void;
 }
 
 export interface AiRenderOptions {
   isWord?: boolean;
   pairs?: SentencePair[] | null;
+}
+
+/* 把词典区文本按英文单词拆开渲染：仅英文词加可点击样式，中文原样输出（仍全部 textContent） */
+function appendLookupText(parent: HTMLElement, text: string): void {
+  const parts = String(text || '').split(/([\p{Script=Latin}\p{N}]+(?:['’\-][\p{Script=Latin}\p{N}]+)*)/gu);
+  parts.forEach((part, i) => {
+    if (!part) return;
+    // n. / v. / e.g. 这类缩写与词性标记不当可查词
+    const abbr = part.length <= 3 && (parts[i + 1] || '').startsWith('.');
+    if (/\p{Script=Latin}/u.test(part) && !abbr) {
+      const span = h('span', 'st-lookup-word', part);
+      span.title = '双击查词';
+      parent.appendChild(span);
+    } else {
+      parent.appendChild(document.createTextNode(part));
+    }
+  });
 }
 
 const ERR_TEXT: Record<string, string> = {
@@ -69,8 +88,15 @@ const NEEDS_SETUP = [
   'LIBRE_NO_BASEURL',
 ];
 
-/** 并列对照的通道列表：null 表示走单通道形态 */
-export function compareList(settings: Settings): ProviderId[] | null {
+/** 并列对照的通道列表：null 表示走单通道形态。
+    第 1 节 compare 只管单词，第 8 节 sentence.providers 只管句子（≥2 条才并列），
+    两节互不回落、互不串写。 */
+export function compareList(settings: Settings, text = ''): ProviderId[] | null {
+  if (text && isSentenceText(text)) {
+    const sent = (settings.sentence && Array.isArray(settings.sentence.providers)
+      ? settings.sentence.providers : []).filter((p) => PROVIDER_LABELS[p]);
+    return sent.length >= 2 ? sent : null;
+  }
   const cfg = settings.compare || {};
   if (!cfg.enabled) return null;
   const ok = (Array.isArray(cfg.providers) ? cfg.providers : []).filter((p) => PROVIDER_LABELS[p]);
@@ -165,7 +191,7 @@ export class TranslationPanel {
     aiHd.appendChild(h('span', 'st-badge', 'AI'));
 
     this.aiBody = h('div', 'st-ai-body');
-    const cmp = compareList(getSettings());
+    const cmp = compareList(getSettings(), trimmed);
 
     if (cmp) {
       this.card.classList.add('is-cmp');
@@ -187,7 +213,7 @@ export class TranslationPanel {
         return { provider: p, body: cbody, tag };
       });
       this.aiBody.appendChild(grid);
-      aiHd.appendChild(this.buildCompareToggle('单条'));
+      aiHd.appendChild(this.buildCompareToggle('单条', isSentence));
     } else {
       this.aiSel = h('select', 'st-ch');
       this.aiSel.title = '翻译通道 · 切换后立即重新翻译';
@@ -202,7 +228,7 @@ export class TranslationPanel {
       });
       aiHd.appendChild(this.aiSel);
       if (isSentence) aiHd.appendChild(this.buildSentenceToggle());
-      aiHd.appendChild(this.buildCompareToggle('对照'));
+      aiHd.appendChild(this.buildCompareToggle('对照', isSentence));
     }
 
     this.modeTag = h('span', 'st-mode');
@@ -211,6 +237,7 @@ export class TranslationPanel {
     aiSec.appendChild(this.aiBody);
 
     this.dictSec = h('section', 'st-sec');
+    this.dictSec.addEventListener('dblclick', this.handleDictDblClick);
     body.appendChild(aiSec);
     body.appendChild(this.dictSec);
 
@@ -221,16 +248,60 @@ export class TranslationPanel {
     this.mount.shadow.appendChild(this.card);
   }
 
+  /* 按点击坐标在目标元素内命中单词：Chrome 在 dblclick 派发时选区可能还没设上，
+     Shadow DOM 下 caretRangeFromPoint 也会退回到宿主外部，故用 Range 矩形逐一比对 */
+  private wordAtPoint(e: MouseEvent, target: HTMLElement): string {
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const text = node.textContent || '';
+      const re = /[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text))) {
+        const range = document.createRange();
+        range.setStart(node, m.index);
+        range.setEnd(node, m.index + m[0].length);
+        const r = range.getBoundingClientRect();
+        if (r.width > 0 && e.clientX >= r.left - 2 && e.clientX <= r.right + 2
+          && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) return m[0];
+      }
+    }
+    return '';
+  }
+
+  /* 双击词典区（释义 / 例句）里的某个单词，切换成该词的翻译 */
+  private handleDictDblClick = (e: MouseEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest('button, a, summary')) return;
+    const sel = window.getSelection();
+    const raw = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    const clean = (s: string): string => s
+      .replace(/^[\s"'“”‘’()\[\]{}<>.,;:!?，。！？；：、]+|[\s"'“”‘’()\[\]{}<>.,;:!?，。！？；：、]+$/g, '')
+      .trim();
+    const word = clean(clean(raw) || this.wordAtPoint(e, target));
+    if (!word || /\s/.test(word) || word.length > 40 || !/[\p{L}\p{N}]/u.test(word)) return;
+    const rect = sel && sel.rangeCount && raw
+      ? sel.getRangeAt(0).getBoundingClientRect()
+      : target.getBoundingClientRect();
+    this.callbacks.onLookupWord(word, rect);
+  };
+
   /* --------------------------- 形态切换按钮 --------------------------- */
 
-  private buildCompareToggle(label: '单条' | '对照'): HTMLElement {
+  private buildCompareToggle(label: '单条' | '对照', isSentence: boolean): HTMLElement {
     const b = h('button', 'st-cmp', label);
     b.title = label === '单条' ? '只显示一个通道' : '并排显示两个通道的译文';
     b.addEventListener('click', () => {
-      const cur = this.getSettings().compare || {};
+      const s = this.getSettings();
+      // 句子按钮只回传第 8 节的句子通道，单词按钮只回传第 1 节的 compare 通道
+      const providers = isSentence
+        ? ((s.sentence && Array.isArray(s.sentence.providers)
+          ? s.sentence.providers : []).filter((p) => PROVIDER_LABELS[p]))
+        : ((s.compare && Array.isArray(s.compare.providers)
+          ? s.compare.providers : []).filter((p) => PROVIDER_LABELS[p]));
       this.callbacks.onCompareToggle({
         enabled: label === '对照',
-        providers: cur.providers || ['chrome-ai', 'deepl'],
+        providers: providers.length >= 2 ? providers : ['chrome-ai', 'deepl'],
       });
     });
     return b;
@@ -416,11 +487,16 @@ export class TranslationPanel {
       block.items.forEach((item) => {
         const row = h('div', 'st-def');
         if (item.pos) row.appendChild(h('span', 'st-pos', item.pos));
-        row.appendChild(h('span', 'st-def-t', item.def));
+        const defT = h('span', 'st-def-t');
+        appendLookupText(defT, item.def);
+        row.appendChild(defT);
         listWrap.appendChild(row);
         if (item.example && item.example.en) {
           const ex = h('div', 'st-ex');
-          ex.appendChild(h('div', 'st-ex-en', item.example.en));
+          const exEn = h('div', 'st-ex-en');
+          exEn.title = '双击查词';
+          appendLookupText(exEn, item.example.en);
+          ex.appendChild(exEn);
           if (item.example.zh) ex.appendChild(h('div', 'st-ex-zh', item.example.zh));
           listWrap.appendChild(ex);
         }
@@ -453,7 +529,12 @@ export class TranslationPanel {
       const inner = h('div');
       data.sentences.forEach((s) => {
         const box = h('div', 'st-sent');
-        if (s.en) box.appendChild(h('div', 'st-sent-en', s.en));
+        if (s.en) {
+          const en = h('div', 'st-sent-en');
+          en.title = '双击查词';
+          appendLookupText(en, s.en);
+          box.appendChild(en);
+        }
         if (s.zh) box.appendChild(h('div', 'st-sent-zh', s.zh));
         inner.appendChild(box);
       });

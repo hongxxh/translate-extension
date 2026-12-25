@@ -45,10 +45,12 @@ export const workBuddyProvider: Provider = {
   },
 
   async translateMany(texts, targetLang, settings, signal) {
-    if (!texts.length || texts.some((t) => t.includes('\n'))) return null;
+    // 句内换行（PDF 复制或跨行选区常见）压成空格，避免桥接按行对齐时错位
+    const cleaned = texts.map((t) => String(t || '').replace(/\s*\n\s*/g, ' ').trim());
+    if (!cleaned.length || cleaned.some((t) => !t)) return null;
     const base = bridgeBase(settings);
-    const json = await postBridge(base, { sentences: texts, targetLang }, signal);
-    if (!Array.isArray(json.texts) || json.texts.length !== texts.length) return null;
+    const json = await postBridge(base, { sentences: cleaned, targetLang }, signal);
+    if (!Array.isArray(json.texts) || json.texts.length !== cleaned.length) return null;
     return json.texts;
   },
 };

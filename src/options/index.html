@@ -37,6 +37,7 @@
   .card { background: #fff; border: 1px solid #E4E6EB; border-radius: 12px; padding: 18px 20px; margin-bottom: 14px; }
   .card h2 { font-size: 13.5px; font-weight: 600; margin-bottom: 3px; }
   .card .desc { font-size: 12px; color: #8A919D; margin-bottom: 14px; }
+  .provider-slot { border-bottom: 1px solid #EEF0F4; margin-bottom: 14px; padding-top: 2px; }
   .field { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
   .field > label { flex: 0 0 108px; font-size: 12.5px; color: #4B5563; padding-top: 7px; }
   .field > .ctrl { flex: 1 1 auto; min-width: 0; }
@@ -79,21 +80,24 @@
 
   <div class="card">
     <h2>1. 翻译通道</h2>
-    <div class="desc">八条通道。「主通道」决定单词/短语用哪个；句子可以单独指定通道（第 8 节）。本地模型与免费机器翻译完全不需要注册。</div>
-    <div class="field">
-      <label for="provider">主通道</label>
-      <div class="ctrl">
-        <select id="provider">
-          <option value="chrome-ai">Chrome 内置 AI（Gemini Nano）· 零配置零密钥、离线</option>
-          <option value="deepl">DeepL · 长句/整段质量最好，免费档仅邮箱注册</option>
-          <option value="azure">Microsoft Translator（Azure）· 需订阅密钥 + 区域</option>
-          <option value="google">Google Cloud Translation · 需 Google Cloud API Key</option>
-          <option value="libre">LibreTranslate · 可自建，免密钥</option>
-          <option value="openai">自定义模型 · OpenAI 兼容接口，自己填 Key</option>
-          <option value="workbuddy">WorkBuddy · 调用本机 codebuddy CLI（需先起桥接）</option>
-          <option value="free-mt">免费机器翻译 · 免密钥，质量一般</option>
-        </select>
-        <div class="hint">Chrome 内置 AI 需 Chrome 138+ 且硬件达标（&gt;4GB 显存，或 16GB 内存 + 4 核，22GB 可用磁盘）。不满足时会自动降级。</div>
+    <div class="desc">这里的「主通道」与「并列对照」只作用于单词；「主通道」下拉已放进下面那张当前通道的配置卡片顶部，选哪条就只显示哪条的卡片。句子通道与句子并列在第 8 节单独配置。</div>
+    <!-- 主通道下拉的初始落点：loadSettings 后 applyProvider 会把它移进当前激活卡片顶部的 .provider-slot -->
+    <div class="provider-slot" id="providerHomeSlot" style="display:none">
+      <div class="field" id="providerField">
+        <label for="provider">主通道</label>
+        <div class="ctrl">
+          <select id="provider">
+            <option value="chrome-ai">Chrome 内置 AI（Gemini Nano）· 零配置零密钥、离线</option>
+            <option value="deepl">DeepL · 长句/整段质量最好，免费档仅邮箱注册</option>
+            <option value="azure">Microsoft Translator（Azure）· 需订阅密钥 + 区域</option>
+            <option value="google">Google Cloud Translation · 需 Google Cloud API Key</option>
+            <option value="libre">LibreTranslate · 可自建，免密钥</option>
+            <option value="openai">自定义模型 · OpenAI 兼容接口，自己填 Key</option>
+            <option value="workbuddy">WorkBuddy · 调用本机 codebuddy CLI（需先起桥接）</option>
+            <option value="free-mt">免费机器翻译 · 免密钥，质量一般</option>
+          </select>
+          <div class="hint" id="providerHint">Chrome 内置 AI 需 Chrome 138+ 且硬件达标（&gt;4GB 显存，或 16GB 内存 + 4 核，22GB 可用磁盘）。不满足时会自动降级。</div>
+        </div>
       </div>
     </div>
     <div class="field">
@@ -103,9 +107,9 @@
       </div>
     </div>
     <div class="field">
-      <label>并列对照</label>
+      <label>单词并列</label>
       <div class="ctrl">
-        <label class="chk"><input type="checkbox" id="cmpEnabled">一次显示多个通道的译文（面板里并排）</label>
+        <label class="chk"><input type="checkbox" id="cmpEnabled">单词一次显示多个通道的译文（面板里并排）</label>
         <div class="grid2" id="cmpPick" style="margin-top:9px">
           <label class="chk"><input type="checkbox" value="chrome-ai">本地模型 · Gemini Nano</label>
           <label class="chk"><input type="checkbox" value="deepl">DeepL</label>
@@ -117,8 +121,8 @@
           <label class="chk"><input type="checkbox" value="free-mt">免费机器翻译</label>
         </div>
         <div class="hint">
-          勾选哪些通道就并排显示哪些，顺序按上表从上到下固定；<b>至少勾两个</b>才生效，只勾一个会退回单条模式。<br>
-          并列时<b>不走免费机器翻译兜底</b>——哪一列缺密钥就直接报错，否则两列会显示同一个结果、看不出差别。改了勾选后重新划词即可生效。
+          仅对单词生效：勾选哪些通道就并排显示哪些，顺序按上表从上到下固定；<b>至少勾两个</b>才生效，只勾一个会退回单条模式。<br>
+          句子并列请在第 8 节勾选，两节互不覆盖。并列时<b>不走免费机器翻译兜底</b>——哪一列缺密钥就直接报错，否则两列会显示同一个结果、看不出差别。改了勾选后重新划词即可生效。
         </div>
       </div>
     </div>
@@ -127,6 +131,7 @@
   <div class="card" id="openaiCard" hidden>
     <h2>2. 自定义模型（OpenAI 兼容）</h2>
     <div class="desc">任何 OpenAI 兼容的 /chat/completions 接口都可以，包括本地 Ollama。不需要开放平台账号。</div>
+    <div class="provider-slot"></div>
     <div class="field">
       <label for="baseUrl">接口地址</label>
       <div class="ctrl">
@@ -150,6 +155,7 @@
   <div class="card" id="deeplCard" hidden>
     <h2>3. DeepL（长句 / 整段翻译推荐）</h2>
     <div class="desc">长句和整段译文质量最好的机器翻译，语气与术语保持明显优于通用 MT。Free 档每月 50 万字符，注册只需邮箱。</div>
+    <div class="provider-slot"></div>
     <div class="field">
       <label for="deeplKey">Auth Key</label>
       <div class="ctrl">
@@ -162,6 +168,7 @@
   <div class="card" id="azureCard" hidden>
     <h2>4. Microsoft Translator（Azure AI 服务）</h2>
     <div class="desc">必应翻译的官方继任者，110+ 语言，支持自动检测语种。免费档 F0 每月 200 万字符。</div>
+    <div class="provider-slot"></div>
     <div class="field">
       <label for="azKey">订阅密钥</label>
       <div class="ctrl">
@@ -181,6 +188,7 @@
   <div class="card" id="googleCard" hidden>
     <h2>5. Google Cloud Translation</h2>
     <div class="desc">v2 Basic 接口，用 API Key 直连（v3 需要服务账号 JWT，不适合纯客户端扩展）。前 50 万字符/月免费。</div>
+    <div class="provider-slot"></div>
     <div class="field">
       <label for="ggKey">API Key</label>
       <div class="ctrl">
@@ -193,6 +201,7 @@
   <div class="card" id="libreCard" hidden>
     <h2>6. LibreTranslate</h2>
     <div class="desc">开源翻译后端，可自建（<code>docker run libretranslate/libretranslate</code>），自建实例通常免密钥，数据完全自己掌握。</div>
+    <div class="provider-slot"></div>
     <div class="field">
       <label for="lbBase">服务地址</label>
       <div class="ctrl">
@@ -218,6 +227,7 @@
         <div class="hint">默认监听 <code>127.0.0.1:34578</code>，模型默认 <code>deepseek-v4.1-flash</code>（环境变量 <code>ST_BRIDGE_MODEL</code> 可换成 hy3 / glm-5.3-flash 等）。桥接以禁用全部工具的方式运行 CLI（纯文本生成，无循环调用风险），在独立空目录运行、不加载项目记忆。首次调用较慢（CLI 冷启动约 5 秒）。</div>
       </div>
     </div>
+    <div class="provider-slot"></div>
     <div class="field">
       <label for="wbBase">桥接地址</label>
       <div class="ctrl">
@@ -227,24 +237,38 @@
     </div>
   </div>
 
+  <!-- 无凭据的两条通道也有独立卡片：用来承接「主通道」下拉，保持「选通道 ↔ 配置」始终同屏挨着 -->
+  <div class="card" id="chromeAiCard" hidden>
+    <h2>Chrome 内置 AI（Gemini Nano）</h2>
+    <div class="desc">零配置零密钥、离线可用，模型跑在本机，文本不出设备。</div>
+    <div class="provider-slot"></div>
+  </div>
+
+  <div class="card" id="freeMtCard" hidden>
+    <h2>免费机器翻译（MyMemory）</h2>
+    <div class="desc">免密钥、匿名可用，质量一般；同时作为全局降级兜底通道。</div>
+    <div class="provider-slot"></div>
+  </div>
+
   <div class="card">
     <h2>8. 句子翻译</h2>
     <div class="desc">句子和单词的诉求不同：单词要释义，句子要通顺。这里单独配句子的通道与显示方式。</div>
     <div class="field">
-      <label for="sentProvider">专用通道</label>
+      <label>专用通道</label>
       <div class="ctrl">
-        <select id="sentProvider">
-          <option value="follow">跟随主通道（第 1 节）</option>
-          <option value="chrome-ai">Chrome 内置 AI（离线）</option>
-          <option value="deepl">DeepL</option>
-          <option value="azure">Microsoft Translator</option>
-          <option value="google">Google Cloud Translation</option>
-          <option value="libre">LibreTranslate</option>
-          <option value="openai">自定义模型</option>
-          <option value="workbuddy">WorkBuddy（本机桥接）</option>
-          <option value="free-mt">免费机器翻译</option>
-        </select>
-        <div class="hint">例如单词用本地模型快速看释义，长句交给 DeepL。</div>
+        <div class="grid2" id="sentPick">
+          <label class="chk"><input type="checkbox" value="chrome-ai">Chrome 内置 AI（离线）</label>
+          <label class="chk"><input type="checkbox" value="deepl">DeepL</label>
+          <label class="chk"><input type="checkbox" value="azure">Microsoft Translator</label>
+          <label class="chk"><input type="checkbox" value="google">Google 翻译</label>
+          <label class="chk"><input type="checkbox" value="libre">LibreTranslate</label>
+          <label class="chk"><input type="checkbox" value="openai">自定义模型</label>
+          <label class="chk"><input type="checkbox" value="workbuddy">WorkBuddy（本机桥接）</label>
+          <label class="chk"><input type="checkbox" value="free-mt">免费机器翻译</label>
+        </div>
+        <div class="hint">
+          仅对句子生效，与第 1 节的单词并列互不覆盖：不勾则跟随第 1 节主通道（单条）；勾 1 条仅给句子用；勾 2 条以上句子并列对照显示。例如单词用本地模型快速看释义，长句交给 DeepL 或 WorkBuddy。
+        </div>
       </div>
     </div>
     <div class="field">
