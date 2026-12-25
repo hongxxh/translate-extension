@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit && node build.mjs",
     "test": "node build.mjs && node test-providers.js && node test-bridge.js && node test-smoke.js",
-    "test:e2e": "testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs --extension=dist",
+    "test:e2e": "testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs tests/e2e/compare-isolation.spec.mjs tests/e2e/dict-dblclick.spec.mjs --extension=dist",
     "zip": "node build.mjs --zip"
   },
   "devDependencies": {

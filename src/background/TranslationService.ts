@@ -7,7 +7,7 @@ import {
   buildPrompt,
   cleanOutput,
   effectiveTargetLang,
-  isWordLike,
+  isWordText,
   mapLimit,
   splitSentences,
 } from '../shared/text';
@@ -37,9 +37,9 @@ export type ChannelEvent =
   | { index: number; provider: ProviderId; phase: 'done'; text: string; cached?: boolean }
   | { index: number; provider: ProviderId; phase: 'error'; code: string };
 
-/** 单词 / 句子判定：≤3 个词且 ≤40 字符算单词 */
+/** 单词 / 句子判定：与 content 的 isSentenceText 保持一致 */
 function kindOf(src: string): TranslateKind {
-  return isWordLike(src) ? 'word' : 'sentence';
+  return isWordText(src) ? 'word' : 'sentence';
 }
 
 function ctxOf(text: string, targetLang: string, kind: TranslateKind): TranslateContext {
@@ -108,8 +108,11 @@ export async function aiTranslate(
   // 只在「调用方没有明确指定通道」时生效——并列对照每列有自己的通道，
   // 不能被句子专用通道整体覆盖，否则所有列都会变成同一个通道的结果。
   let useProvider = req.provider || settings.provider || 'chrome-ai';
-  if (!req.provider && kind === 'sentence' && sOpt.provider && sOpt.provider !== 'follow') {
-    useProvider = sOpt.provider;
+  const sentPicked = Array.isArray(sOpt.providers) ? sOpt.providers : [];
+  const sentSingle = sentPicked.length === 1 ? sentPicked[0]
+    : (sentPicked.length === 0 && sOpt.provider && sOpt.provider !== 'follow' ? sOpt.provider : null);
+  if (!req.provider && kind === 'sentence' && sentSingle) {
+    useProvider = sentSingle;
   }
 
   const ctx = ctxOf(src, lang, kind);

@@ -45,21 +45,39 @@ const PROVIDER_TIP: Record<ProviderId, string> = {
   'free-mt': '验证免密钥机器翻译接口连通性。',
 };
 
-/** 只显示当前所选通道对应的那张配置卡片 */
-const CARD_OF: Partial<Record<ProviderId, string>> = {
+/** 每个通道对应的配置卡片（无凭据的 chrome-ai / free-mt 也有承接卡片） */
+const CARD_OF: Record<ProviderId, string> = {
+  'chrome-ai': 'chromeAiCard',
   openai: 'openaiCard',
   deepl: 'deeplCard',
   azure: 'azureCard',
   google: 'googleCard',
   libre: 'libreCard',
   workbuddy: 'workbuddyCard',
+  'free-mt': 'freeMtCard',
+};
+
+/** 主通道下拉下方按所选通道给的提示 */
+const PROVIDER_SELECT_HINT: Record<ProviderId, string> = {
+  'chrome-ai': 'Chrome 内置 AI 需 Chrome 138+ 且硬件达标（>4GB 显存，或 16GB 内存 + 4 核，22GB 可用磁盘）。不满足时会自动降级。',
+  openai: '单词/短语默认用这条主通道；密钥与接口地址就填在本卡片下方。',
+  deepl: 'Key 以 :fx 结尾自动走 Free 接口（api-free.deepl.com），每月 50 万字符免费额度。',
+  azure: '订阅密钥与资源区域填在本卡片下方，两者缺一不可。',
+  google: 'API Key 填在本卡片下方，使用 v2 Basic 接口直连。',
+  libre: '自建实例一般不用填 Key，填服务地址即可。',
+  workbuddy: '需先在本机运行 node tools/codebuddy-bridge.mjs 启动桥接服务。',
+  'free-mt': '完全不需要配置；免费公开接口有匿名配额限制，质量一般。',
 };
 
 function applyProvider(p: ProviderId): void {
+  const key = CARD_OF[p] ? p : 'chrome-ai';
   Object.keys(CARD_OF).forEach((k) => {
-    const card = CARD_OF[k as ProviderId];
-    if (card) $(card).hidden = k !== p;
+    $(CARD_OF[k as ProviderId]).hidden = k !== key;
   });
+  // 「主通道」下拉移入当前卡片顶部的槽位，与下方凭据输入框紧挨着
+  const slot = $(CARD_OF[key]).querySelector('.provider-slot');
+  if (slot) slot.appendChild($('providerField'));
+  $('providerHint').textContent = PROVIDER_SELECT_HINT[key];
 }
 
 async function loadSettings(): Promise<void> {
@@ -84,7 +102,10 @@ async function loadSettings(): Promise<void> {
   $<HTMLInputElement>('lbKey').value = s.libre.apiKey || '';
   $<HTMLInputElement>('wbBase').value = s.workbuddy.baseUrl || 'http://127.0.0.1:34578';
 
-  $<HTMLSelectElement>('sentProvider').value = s.sentence.provider || 'follow';
+  const sentPicked = Array.isArray(s.sentence.providers) ? s.sentence.providers : [];
+  $('sentPick').querySelectorAll<HTMLInputElement>('input[type=checkbox]').forEach((box) => {
+    box.checked = sentPicked.indexOf(box.value as ProviderId) >= 0;
+  });
   $<HTMLSelectElement>('sentMode').value = s.sentence.mode || 'target';
   $<HTMLInputElement>('sentPerSentence').checked = s.sentence.perSentence !== false;
   $<HTMLInputElement>('sentDict').checked = Boolean(s.sentence.dict);
@@ -162,10 +183,15 @@ function bind(): void {
     workbuddy: { baseUrl: val('wbBase').trim() || 'http://127.0.0.1:34578' },
   }));
 
-  // 句子翻译：四个选项各自独立保存
-  $<HTMLSelectElement>('sentProvider').addEventListener('change', (e) => save({
-    sentence: { provider: (e.target as HTMLSelectElement).value as Settings['sentence']['provider'] },
-  }));
+  // 句子专用通道：复选框组，勾 0/1/多条分别对应跟随主通道 / 单通道 / 并列对照
+  const saveSentPick = (): void => {
+    const picked: ProviderId[] = [];
+    $('sentPick').querySelectorAll<HTMLInputElement>('input[type=checkbox]').forEach((box) => {
+      if (box.checked) picked.push(box.value as ProviderId);
+    });
+    save({ sentence: { providers: picked, provider: picked.length === 1 ? picked[0] : 'follow' } });
+  };
+  $('sentPick').addEventListener('change', saveSentPick);
   $<HTMLSelectElement>('sentMode').addEventListener('change', (e) => save({
     sentence: { mode: (e.target as HTMLSelectElement).value as Settings['sentence']['mode'] },
   }));

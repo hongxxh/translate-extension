@@ -28,19 +28,21 @@ export default async function (t) {
 
   /* ---- 设置页 ---- */
   const opt = await open('/options/index.html');
-  await waitFor(() => opt.evaluate(() => !!document.getElementById('sentProvider')),
+  await waitFor(() => opt.evaluate(() => !!document.getElementById('sentPick')),
     { timeout: 5000, message: '设置页加载' });
 
   const optInfo = await opt.evaluate(() => {
     const ids = ['provider', 'targetLang', 'trigger', 'pdfAutoTranslate', 'azKey', 'azRegion', 'ggKey', 'lbBase',
-      'lbKey', 'deeplKey', 'wbBase', 'sentProvider', 'sentMode', 'sentPerSentence', 'sentDict',
+      'lbKey', 'deeplKey', 'wbBase', 'sentPick', 'sentMode', 'sentPerSentence', 'sentDict',
       'src-youdao', 'src-collins', 'src-sentences', 'src-wiktionary', 'src-freedict', 'src-ydsimple',
       'azureCard', 'googleCard', 'libreCard', 'deeplCard', 'openaiCard', 'workbuddyCard'];
     const missing = ids.filter((i) => !document.getElementById(i));
     return {
       missing,
+      hasLegacySentProvider: !!document.getElementById('sentProvider'),
       providers: Array.from(document.getElementById('provider').options).map((o) => o.value),
       cmpPick: Array.from(document.querySelectorAll('#cmpPick input')).map((i) => i.value),
+      sentPick: Array.from(document.querySelectorAll('#sentPick input')).map((i) => i.type + ':' + i.value),
       cards: ids.filter((i) => /Card$/.test(i))
         .map((i) => i + '=' + (document.getElementById(i).hidden ? 'hidden' : 'shown')),
     };
@@ -50,10 +52,63 @@ export default async function (t) {
   expect.truthy(optInfo.providers.indexOf('azure') >= 0
     && optInfo.providers.indexOf('google') >= 0
     && optInfo.providers.indexOf('libre') >= 0, '主通道含 azure / google / libre');
+  expect.equal(optInfo.hasLegacySentProvider, false, '句子专用通道下拉已删除');
+  expect.equal(optInfo.sentPick.length, 8, '句子专用通道复选框 8 项：' + optInfo.sentPick.join('/'));
+  expect.truthy(optInfo.sentPick.every((x) => x.indexOf('checkbox:') === 0), '句子通道全部是复选框形式');
   expect.equal(optInfo.cmpPick.length, 8, '并列勾选 8 项：' + optInfo.cmpPick.join('/'));
   expect.truthy(optInfo.cmpPick.indexOf('libre') >= 0, 'LibreTranslate 可勾进并排');
   expect.truthy(optInfo.providers.indexOf('workbuddy') >= 0, 'WorkBuddy 本机桥接通道在列');
   log('卡片显隐：' + optInfo.cards.join(' '));
+
+  /* 主通道下拉与所选通道凭据卡紧挨着：位于当前激活卡片内部，切换时跟随移动 */
+  const placement = await opt.evaluate(async () => {
+    const sel = document.getElementById('provider');
+    const move = async (v) => {
+      sel.value = v;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+      const card = sel.closest('.card');
+      return {
+        value: sel.value,
+        cardId: card && card.id,
+        cardHidden: card && card.hidden,
+        visibleCards: Array.from(document.querySelectorAll('.card')).filter((c) => !c.hidden).map((c) => c.id),
+      };
+    };
+    const results = [];
+    for (const v of ['azure', 'deepl', 'chrome-ai', 'free-mt', 'openai']) results.push(await move(v));
+    return results;
+  });
+  const expectCardOf = { azure: 'azureCard', deepl: 'deeplCard', 'chrome-ai': 'chromeAiCard', 'free-mt': 'freeMtCard', openai: 'openaiCard' };
+  for (const r of placement) {
+    expect.equal(r.cardId, expectCardOf[r.value], `主通道下拉位于 ${r.value} 对应卡片内`);
+    expect.truthy(r.cardHidden === false, `当前通道卡片 ${r.cardId} 可见`);
+  }
+  log('主通道下拉跟随卡片验证通过：' + placement.map((r) => r.value + '→' + r.cardId).join(', '));
+
+  /* 句子专用通道复选框：0/1/多条分别保存为 sentence.providers */
+  const sentPick = await opt.evaluate(async () => {
+    const boxes = Array.from(document.querySelectorAll('#sentPick input'));
+    const pick = async (values) => {
+      boxes.forEach((b) => {
+        b.checked = values.indexOf(b.value) >= 0;
+        b.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await new Promise((r) => setTimeout(r, 60));
+      const s = (await chrome.storage.local.get('settings')).settings;
+      return { providers: s.sentence.providers || [], provider: s.sentence.provider };
+    };
+    return {
+      one: await pick(['workbuddy']),
+      many: await pick(['deepl', 'workbuddy']),
+      none: await pick([]),
+    };
+  });
+  expect.equal(sentPick.one.providers.join(','), 'workbuddy', '勾选 1 条 → sentence.providers=[workbuddy]');
+  expect.equal(sentPick.one.provider, 'workbuddy', '单条时同步 provider 字段');
+  expect.equal(sentPick.many.providers.join(','), 'deepl,workbuddy', '勾选多条 → 按 DOM 顺序保存');
+  expect.equal(sentPick.none.providers.join(','), '', '清空勾选 → 跟随主通道');
+  log('句子专用通道复选框保存验证通过');
 
   /* ---- 弹窗 ---- */
   const pop = await open('/popup/index.html');

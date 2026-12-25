@@ -32,7 +32,7 @@ export {
   withTimeout,
 };
 export { buildLinks, fetchYoudaoJSON, parseYoudao, fetchWiktionary, fetchFreeDictionary, fetchYoudaoSuggest } from './dictionary';
-export { buildPrompt, cleanOutput, hashStr, splitChunks, splitSentences, stripTags, textLooksZh } from '../shared/text';
+export { buildPrompt, cleanOutput, hashStr, isSentenceText, isWordText, splitChunks, splitSentences, stripTags, textLooksZh } from '../shared/text';
 
 const MENU_ID = 'st-lookup';
 
