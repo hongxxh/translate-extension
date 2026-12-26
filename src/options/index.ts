@@ -30,7 +30,7 @@ const ERR_TEXT: Record<string, string> = {
   GOOGLE_NO_KEY: '未填写 Google 翻译的 API Key',
   LIBRE_NO_BASEURL: '未填写 LibreTranslate 的服务地址',
   WORKBUDDY_NO_BASEURL: '未填写 WorkBuddy 桥接地址',
-  WORKBUDDY_BRIDGE_DOWN: 'WorkBuddy 桥接未启动：在项目目录运行 node tools/codebuddy-bridge.mjs',
+  WORKBUDDY_BRIDGE_DOWN: 'WorkBuddy 桥接未启动：在项目目录运行 node tools/bridge-ctl.mjs install（登录自启）或 node tools/bridge-ctl.mjs',
   UNKNOWN_PROVIDER: '未知的翻译通道',
 };
 
@@ -41,7 +41,7 @@ const PROVIDER_TIP: Record<ProviderId, string> = {
   azure: '验证 Azure 翻译资源的订阅密钥与区域。',
   google: '验证 Google Cloud Translation 的 API Key 与配额。',
   libre: '验证 LibreTranslate 服务地址（自建实例通常免 Key）。',
-  workbuddy: '验证本机桥接是否已启动：node tools/codebuddy-bridge.mjs（CLI 冷启动约 5 秒）。',
+  workbuddy: '验证本机桥接是否已启动：node tools/bridge-ctl.mjs（没起会自动拉起；CLI 冷启动约 5 秒）。',
   'free-mt': '验证免密钥机器翻译接口连通性。',
 };
 
@@ -65,7 +65,7 @@ const PROVIDER_SELECT_HINT: Record<ProviderId, string> = {
   azure: '订阅密钥与资源区域填在本卡片下方，两者缺一不可。',
   google: 'API Key 填在本卡片下方，使用 v2 Basic 接口直连。',
   libre: '自建实例一般不用填 Key，填服务地址即可。',
-  workbuddy: '需先在本机运行 node tools/codebuddy-bridge.mjs 启动桥接服务。',
+  workbuddy: '默认随登录自启；如未运行，执行 node tools/bridge-ctl.mjs install 注册自启并立即启动。',
   'free-mt': '完全不需要配置；免费公开接口有匿名配额限制，质量一般。',
 };
 
@@ -87,7 +87,6 @@ async function loadSettings(): Promise<void> {
   $<HTMLSelectElement>('targetLang').value = s.targetLang;
   $<HTMLSelectElement>('trigger').value = s.trigger;
   $<HTMLSelectElement>('provider').value = s.provider || 'chrome-ai';
-  $<HTMLInputElement>('pdfAutoTranslate').checked = s.pdfAutoTranslate !== false;
   $<HTMLInputElement>('fallbackEnabled').checked = s.fallbackEnabled !== false;
   applyProvider(s.provider || 'chrome-ai');
 
@@ -106,7 +105,6 @@ async function loadSettings(): Promise<void> {
   $('sentPick').querySelectorAll<HTMLInputElement>('input[type=checkbox]').forEach((box) => {
     box.checked = sentPicked.indexOf(box.value as ProviderId) >= 0;
   });
-  $<HTMLSelectElement>('sentMode').value = s.sentence.mode || 'target';
   $<HTMLInputElement>('sentPerSentence').checked = s.sentence.perSentence !== false;
   $<HTMLInputElement>('sentDict').checked = Boolean(s.sentence.dict);
 
@@ -136,10 +134,6 @@ function bind(): void {
   $<HTMLInputElement>('aiEnabled').addEventListener('change', (e) => save({
     aiEnabled: (e.target as HTMLInputElement).checked,
   }));
-  $<HTMLInputElement>('pdfAutoTranslate').addEventListener('change', (e) => save({
-    pdfAutoTranslate: (e.target as HTMLInputElement).checked,
-  }));
-
   $<HTMLSelectElement>('provider').addEventListener('change', (e) => {
     const p = (e.target as HTMLSelectElement).value as ProviderId;
     save({ provider: p });
@@ -192,9 +186,6 @@ function bind(): void {
     save({ sentence: { providers: picked, provider: picked.length === 1 ? picked[0] : 'follow' } });
   };
   $('sentPick').addEventListener('change', saveSentPick);
-  $<HTMLSelectElement>('sentMode').addEventListener('change', (e) => save({
-    sentence: { mode: (e.target as HTMLSelectElement).value as Settings['sentence']['mode'] },
-  }));
   $<HTMLInputElement>('sentPerSentence').addEventListener('change', (e) => save({
     sentence: { perSentence: (e.target as HTMLInputElement).checked },
   }));

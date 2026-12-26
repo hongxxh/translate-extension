@@ -26,7 +26,7 @@ import type { PartialFn } from './providers/types';
 export interface AiOptions {
   /** false = 不做 free-mt 兜底（并列对照用） */
   fallback?: boolean;
-  /** true = 不产生逐句对照对（并列模式） */
+  /** true = 不产生对照对（调用方显式关闭时使用） */
   noPairs?: boolean;
   /** 面板关闭、重新发起或总超时都会中止整个调用链 */
   signal?: AbortSignal;
@@ -34,7 +34,7 @@ export interface AiOptions {
 
 export type ChannelEvent =
   | { index: number; provider: ProviderId; phase: 'partial'; text: string }
-  | { index: number; provider: ProviderId; phase: 'done'; text: string; cached?: boolean }
+  | { index: number; provider: ProviderId; phase: 'done'; text: string; cached?: boolean; pairs?: SentencePair[] | null }
   | { index: number; provider: ProviderId; phase: 'error'; code: string };
 
 /** 单词 / 句子判定：与 content 的 isSentenceText 保持一致 */
@@ -119,13 +119,13 @@ export async function aiTranslate(
   // opts.fallback === false 时不做免费机器翻译兜底（并列对照用）
   const allowFallback = !(opts && opts.fallback === false) && settings.fallbackEnabled;
 
-  // 逐句对照：切句后一句一句翻，再把「原文 / 译文」成对回传，面板按对显示
+  // 句子显示方式对所有通道生效：逐句双语 + 按句拆分时切句逐句翻，
+  // 单句 / 关闭按句拆分 / 先原文后译文时退化为整块「原文 + 译文」一对
   const wantPairs = kind === 'sentence'
     && sOpt.mode === 'bilingual'
-    && sOpt.perSentence !== false
     && !(opts && opts.noPairs);
 
-  if (wantPairs) {
+  if (wantPairs && sOpt.perSentence !== false) {
     const sentences = splitSentences(src).slice(0, 24);
     if (sentences.length >= 2) {
       // 通道若支持批量（如 workbuddy 一次 CLI 调用整段逐行翻），优先批量；
@@ -164,8 +164,7 @@ export async function aiTranslate(
   }
 
   const res = await runOnce(useProvider, ctx, onPartial ?? null, settings, allowFallback, signal);
-  // 「原文 + 译文」模式也把原文带回去，面板直接分段渲染
-  if (kind === 'sentence' && sOpt.mode === 'source') {
+  if (kind === 'sentence' && (sOpt.mode === 'source' || wantPairs) && !(opts && opts.noPairs)) {
     res.pairs = [{ src, dst: res.text }];
   }
   return res;
@@ -195,9 +194,9 @@ export async function aiTranslateParallel(
       const res = await aiTranslate(
         { text: src, targetLang: req.targetLang, provider: p },
         (t) => onChannel({ index: i, provider: p, phase: 'partial', text: t }),
-        { fallback: false, noPairs: true, signal },
+        { fallback: false, signal },
       );
-      onChannel({ index: i, provider: p, phase: 'done', text: res.text, cached: res.cached });
+      onChannel({ index: i, provider: p, phase: 'done', text: res.text, cached: res.cached, pairs: res.pairs || null });
     } catch (e) {
       onChannel({ index: i, provider: p, phase: 'error', code: e instanceof Error ? e.message : 'ERROR' });
     }

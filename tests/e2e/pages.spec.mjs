@@ -32,14 +32,15 @@ export default async function (t) {
     { timeout: 5000, message: '设置页加载' });
 
   const optInfo = await opt.evaluate(() => {
-    const ids = ['provider', 'targetLang', 'trigger', 'pdfAutoTranslate', 'azKey', 'azRegion', 'ggKey', 'lbBase',
-      'lbKey', 'deeplKey', 'wbBase', 'sentPick', 'sentMode', 'sentPerSentence', 'sentDict',
+    const ids = ['provider', 'targetLang', 'trigger', 'azKey', 'azRegion', 'ggKey', 'lbBase',
+      'lbKey', 'deeplKey', 'wbBase', 'sentPick', 'sentPerSentence', 'sentDict',
       'src-youdao', 'src-collins', 'src-sentences', 'src-wiktionary', 'src-freedict', 'src-ydsimple',
       'azureCard', 'googleCard', 'libreCard', 'deeplCard', 'openaiCard', 'workbuddyCard'];
     const missing = ids.filter((i) => !document.getElementById(i));
     return {
       missing,
       hasLegacySentProvider: !!document.getElementById('sentProvider'),
+      hasSentModeSelect: !!document.getElementById('sentMode'),
       providers: Array.from(document.getElementById('provider').options).map((o) => o.value),
       cmpPick: Array.from(document.querySelectorAll('#cmpPick input')).map((i) => i.value),
       sentPick: Array.from(document.querySelectorAll('#sentPick input')).map((i) => i.type + ':' + i.value),
@@ -53,6 +54,7 @@ export default async function (t) {
     && optInfo.providers.indexOf('google') >= 0
     && optInfo.providers.indexOf('libre') >= 0, '主通道含 azure / google / libre');
   expect.equal(optInfo.hasLegacySentProvider, false, '句子专用通道下拉已删除');
+  expect.equal(optInfo.hasSentModeSelect, false, '显示方式下拉已删除，只留说明与面板按钮');
   expect.equal(optInfo.sentPick.length, 8, '句子专用通道复选框 8 项：' + optInfo.sentPick.join('/'));
   expect.truthy(optInfo.sentPick.every((x) => x.indexOf('checkbox:') === 0), '句子通道全部是复选框形式');
   expect.equal(optInfo.cmpPick.length, 8, '并列勾选 8 项：' + optInfo.cmpPick.join('/'));

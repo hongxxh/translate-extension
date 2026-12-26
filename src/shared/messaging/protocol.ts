@@ -16,9 +16,8 @@ export type MessageType =
   | 'ai:translate'
   | 'cache:clear'
   | 'open:options'
-  // 下面三条是 background → content 的定向消息
+  // 下面两条是 background → content 的定向消息
   | 'st:open'
-  | 'st:pdf-clipboard'
   | 'st:settings-changed';
 
 export interface MessageMap {
@@ -29,7 +28,6 @@ export interface MessageMap {
   'cache:clear': undefined;
   'open:options': undefined;
   'st:open': { text: string };
-  'st:pdf-clipboard': undefined;
   'st:settings-changed': undefined;
 }
 
@@ -49,7 +47,7 @@ export const AI_PORT = 'ai';
 
 export type AiPortEvent =
   | { type: 'chan'; index: number; provider: ProviderId; phase: 'partial'; text: string }
-  | { type: 'chan'; index: number; provider: ProviderId; phase: 'done'; text: string; cached?: boolean }
+  | { type: 'chan'; index: number; provider: ProviderId; phase: 'done'; text: string; cached?: boolean; pairs?: SentencePair[] | null }
   | { type: 'chan'; index: number; provider: ProviderId; phase: 'error'; code: string }
   | { type: 'partial'; text: string }
   | { type: 'done'; text: string; cached?: boolean; pairs?: SentencePair[] | null }

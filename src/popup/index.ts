@@ -16,7 +16,7 @@ const PROVIDER_NOTE: Record<ProviderId, string> = {
   google: 'Google Cloud Translation；需在设置里填 Google Cloud 的 API Key。',
   libre: 'LibreTranslate，可自建；需在设置里填服务地址（自建通常免 Key）。',
   openai: '走你自己的模型接口，去设置里填地址和 Key。',
-  workbuddy: '调用本机 codebuddy CLI；需先启动桥接：node tools/codebuddy-bridge.mjs。',
+  workbuddy: '调用本机 codebuddy CLI；桥接默认登录自启，未运行时执行 node tools/bridge-ctl.mjs。',
   'free-mt': '免密钥公开接口，质量一般，适合应急。',
 };
 

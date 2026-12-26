@@ -38,7 +38,7 @@ export interface SentenceModeOption {
 /** 句子显示方式：面板标题栏的那个小按钮按这个顺序循环切换 */
 export const SENTENCE_MODES: SentenceModeOption[] = [
   { id: 'target', label: '译文', title: '只显示译文' },
-  { id: 'bilingual', label: '对照', title: '逐句双语对照' },
+  { id: 'bilingual', label: '双语', title: '逐句双语对照' },
   { id: 'source', label: '原文', title: '先原文后译文' },
 ];
 

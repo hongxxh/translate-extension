@@ -27,6 +27,7 @@ export {
   dictLookup,
   getSettings,
   setSettings,
+  handleMenuClick,
   DEFAULT_SETTINGS,
   effectiveTargetLang,
   withTimeout,
@@ -41,6 +42,22 @@ function errMsg(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string' && err) return err;
   return String(err ?? '');
+}
+
+let settingsNoticeTimer = 0;
+/* 仅在 settings:set 落盘后按需通知各标签页，合并连续改动；
+   避免每个标签页常驻 chrome.storage.onChanged（缓存写入等频繁操作都会触发）。 */
+function notifySettingsChanged(): void {
+  clearTimeout(settingsNoticeTimer);
+  settingsNoticeTimer = setTimeout(() => {
+    settingsNoticeTimer = 0;
+    void chrome.tabs.query({}).then((tabs) => {
+      for (const tab of tabs) {
+        if (tab.id == null) continue;
+        void chrome.tabs.sendMessage(tab.id, { type: 'st:settings-changed' }).catch(() => {});
+      }
+    }).catch(() => {});
+  }, 120);
 }
 
 function handleMessage(
@@ -59,6 +76,7 @@ function handleMessage(
           break;
         case 'settings:set':
           sendResponse({ ok: true, data: await setSettings((msg.payload || {}) as SettingsPatch) });
+          notifySettingsChanged();
           break;
         case 'ai:translate': {
           // 设置页「连通性测试」用：限制整个调用链，响应体卡住也会结束
@@ -148,7 +166,7 @@ function createMenu(): void {
   try {
     chrome.contextMenus.create({
       id: MENU_ID,
-      title: '用「划词译」查询选中的内容',
+      title: '用「划词译」翻译选中的内容',
       contexts: ['selection'],
     });
   } catch {
@@ -156,23 +174,16 @@ function createMenu(): void {
   }
 }
 
+/** 选区统一来自浏览器右键菜单的 selectionText（普通网页与原生 PDF 选区都走这里，不读剪贴板）。 */
 function handleMenuClick(info: chrome.contextMenus.OnClickData, tab?: chrome.tabs.Tab): void {
-  if (info.menuItemId !== MENU_ID || !tab || !tab.id) return;
-  chrome.tabs.sendMessage(tab.id, { type: 'st:open', text: info.selectionText || '' }).catch(() => {});
+  if (!tab || !tab.id || !info || info.menuItemId !== MENU_ID) return;
+  const text = (info.selectionText || '').trim();
+  if (!text) return;
+  chrome.tabs.sendMessage(tab.id, { type: 'st:open', text }).catch(() => {});
 }
 
 function handleInstalled(): void {
   createMenu();
-}
-
-/** 全局快捷键：Chrome 原生 PDF 插件会把焦点关在插件里，只有 commands 能在浏览器层稳定收到。 */
-function handleCommand(command: string): void {
-  if (command !== 'pdf-translate') return;
-  chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-    const tab = tabs && tabs[0];
-    if (!tab || !tab.id) return;
-    chrome.tabs.sendMessage(tab.id, { type: 'st:pdf-clipboard' }).catch(() => {});
-  }).catch(() => {});
 }
 
 /** 挂上所有监听。service worker 里自动调用；测试环境（vm）里不调用。 */
@@ -181,9 +192,6 @@ export function attach(): void {
   chrome.runtime.onConnect.addListener(handleConnect);
   chrome.runtime.onInstalled.addListener(handleInstalled);
   chrome.contextMenus.onClicked.addListener(handleMenuClick);
-  if (chrome.commands && chrome.commands.onCommand) {
-    chrome.commands.onCommand.addListener(handleCommand);
-  }
 }
 
 const inServiceWorker = typeof chrome !== 'undefined'

@@ -219,12 +219,12 @@
 
   <div class="card" id="workbuddyCard" hidden>
     <h2>7. WorkBuddy（本机 codebuddy 桥接）</h2>
-    <div class="desc">调用本机已安装的 <code>codebuddy</code> CLI 做翻译。MV3 扩展不能起子进程，先在终端里起桥接服务（token 自动从 <code>.zshrc</code> 继承）：</div>
+    <div class="desc">调用本机已安装的 <code>codebuddy</code> CLI 做翻译。MV3 扩展不能起子进程，桥接由 macOS LaunchAgent 默认登录自启、异常退出自动拉起（token 自动从 <code>.zshrc</code> 继承）：</div>
     <div class="field">
-      <label>启动命令</label>
+      <label>自启 / 启动命令</label>
       <div class="ctrl">
-        <code>node tools/codebuddy-bridge.mjs</code>
-        <div class="hint">默认监听 <code>127.0.0.1:34578</code>，模型默认 <code>deepseek-v4.1-flash</code>（环境变量 <code>ST_BRIDGE_MODEL</code> 可换成 hy3 / glm-5.3-flash 等）。桥接以禁用全部工具的方式运行 CLI（纯文本生成，无循环调用风险），在独立空目录运行、不加载项目记忆。首次调用较慢（CLI 冷启动约 5 秒）。</div>
+        <code>node tools/bridge-ctl.mjs install</code>
+        <div class="hint">注册登录自启并立即启动；<code>node tools/bridge-ctl.mjs</code> 不带参数时确保桥接在运行，另有 <code>status</code> / <code>stop</code> / <code>restart</code> / <code>uninstall</code>。默认监听 <code>127.0.0.1:34578</code>，模型默认 <code>deepseek-v4.1-flash</code>（环境变量 <code>ST_BRIDGE_MODEL</code> 可换成 hy3 / glm-5.3-flash 等）。桥接以禁用全部工具的方式运行 CLI（纯文本生成，无循环调用风险），在独立空目录运行、不加载项目记忆。首次调用较慢（CLI 冷启动约 5 秒）。</div>
       </div>
     </div>
     <div class="provider-slot"></div>
@@ -272,14 +272,9 @@
       </div>
     </div>
     <div class="field">
-      <label for="sentMode">显示方式</label>
+      <label>显示方式</label>
       <div class="ctrl">
-        <select id="sentMode">
-          <option value="target">只显示译文</option>
-          <option value="bilingual">逐句双语对照</option>
-          <option value="source">先原文后译文</option>
-        </select>
-        <div class="hint">面板标题栏上也有一个「译文 / 对照 / 原文」按钮，划词后可当场切换。</div>
+        <div class="hint">句子显示方式在翻译面板标题栏用「译文 / 双语 / 原文」按钮当场切换，并自动记住选择；对所有句子生效（单条通道、并列通道、本机通道都一样）。</div>
       </div>
     </div>
     <div class="field">
@@ -288,7 +283,7 @@
         <label class="chk" style="margin-bottom:6px"><input type="checkbox" id="sentPerSentence">按句拆分后逐句翻译</label>
         <label class="chk"><input type="checkbox" id="sentDict">句子模式也查词典</label>
         <div class="hint">
-          「按句拆分」会把整段切成一句句分别请求，对照模式更整齐，也更容易命中缓存；关掉则整段一次请求（更快，但对照只能整块显示）。<br>
+          「按句拆分」决定「逐句双语对照」的粒度：开启时按句逐条配对，关闭时整段作为一组原文/译文显示。<br>
           「也查词典」默认关闭 —— 词典查不到整句，开着只会多一次网络往返。
         </div>
       </div>
@@ -328,10 +323,8 @@
     <div class="field">
       <label>PDF 预览页</label>
       <div class="ctrl">
-        <label class="chk" style="margin-bottom:6px"><input type="checkbox" id="pdfAutoTranslate">在 Chrome 原生 PDF 预览中，选中文字复制（⌘C / Ctrl+C）后自动翻译</label>
         <div class="hint">
-          Chrome 原生 PDF 查看器不向扩展开放文字选区，无法鼠标一划就自动弹出。开启后，保持 PDF 标签页聚焦并复制选中文本，扩展会在 PDF 页面上直接弹出面板；关闭面板后复制新内容才会再次弹出。<br>
-          也可手动复制后按快捷键立即翻译（默认 Mac 为 <code>Ctrl+S</code>、Windows/Linux 为 <code>Alt+S</code>，可在 <code>chrome://extensions/shortcuts</code> 修改）。
+          Chrome 原生 PDF 的文字在内部 PDFium 插件层，不向页面脚本暴露 DOM 选区，因此无法「选中即弹气泡」，也不读取剪贴板或使用快捷键。在 PDF 里选中文字后，<strong>右键点「用「划词译」翻译选中的内容」</strong>即可弹出翻译浮窗（选区由浏览器右键菜单直接提供，不需要复制）。
         </div>
       </div>
     </div>

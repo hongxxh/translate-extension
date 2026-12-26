@@ -2,7 +2,8 @@
    必须在页面上下文（content script）里调用，service worker / Worker 里没有
    这两个全局对象。返回 false 表示「本机不可用」，调用方再走降级链。 */
 import { TRANSLATION_TIMEOUT_MS, isStopError, throwIfStopped, withTimeout } from '../../shared/async';
-import { effectiveTargetLang, textLooksZh } from '../../shared/text';
+import { cleanOutput, effectiveTargetLang, textLooksZh } from '../../shared/text';
+import type { SentencePair } from '../../shared/types';
 
 const AI_LANG: Record<string, string> = {
   'zh-CN': 'zh',
@@ -56,10 +57,18 @@ export function chromeAiAvailable(): boolean {
   return Boolean(globals().Translator);
 }
 
+export interface ChromeAiOptions {
+  /** 逐句双语对照：复用同一个 Translator 实例按句翻译，避免重复建模型 */
+  sentences?: string[] | null;
+  /** 完成时回传最终文本与对照对，让面板渲染「逐句双语 / 先原文后译文」 */
+  onDone?: ((r: { text: string; pairs?: SentencePair[] | null }) => void) | null;
+}
+
 export async function runChromeAi(
   text: string,
   targetLang: string,
   onPartial?: ((t: string) => void) | null,
+  opts?: ChromeAiOptions | null,
 ): Promise<boolean> {
   return withTimeout(async (signal) => {
     const { Translator, LanguageDetector } = globals();
@@ -115,10 +124,26 @@ export async function runChromeAi(
       throwIfStopped(signal);
       if (translator.ready) await translator.ready;
       throwIfStopped(signal);
+      const sentences = opts && opts.sentences && opts.sentences.length >= 2 ? opts.sentences : null;
+      if (sentences) {
+        const dsts: string[] = [];
+        for (const one of sentences) {
+          const out = await translator.translate(one);
+          throwIfStopped(signal);
+          if (!out) return false;
+          dsts.push(cleanOutput(out));
+          if (onPartial) onPartial(dsts.join('\n'));
+        }
+        const joined = dsts.join('\n');
+        const pairs: SentencePair[] = sentences.map((s, i) => ({ src: s, dst: dsts[i] }));
+        if (opts && opts.onDone) opts.onDone({ text: joined, pairs });
+        return true;
+      }
       const out = await translator.translate(text);
       throwIfStopped(signal);
       if (!out) return false;
       if (onPartial) onPartial(out);
+      if (opts && opts.onDone) opts.onDone({ text: out, pairs: null });
       return true;
     } catch (err) {
       if (isStopError(err) || signal.aborted) throw err;
