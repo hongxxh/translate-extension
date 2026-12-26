@@ -1,9 +1,10 @@
-/* Chrome 原生 PDF 预览页翻译 E2E（不使用内置 PDF.js 阅读器、不跳转）：
+/* Chrome 原生 PDF 预览页翻译 E2E（不跳转、不替换阅读器、不读剪贴板、不轮询、无快捷键）：
    1) .pdf 直链保留在 Chrome 原生 PDF 查看器（URL 不变，document.contentType 为 application/pdf）；
-   2) content script 在顶层 PDF 壳文档挂载（data-st-pdf=1），并展示操作提示条；
-   3) 原生 PDF 页聚焦时，复制新文本（模拟用户在 PDF 里 ⌘C/Ctrl+C）自动弹出覆盖在 PDF 上的翻译面板；
-   4) 关闭面板后同一份剪贴板不反复弹出，复制新内容才再次弹出；
-   5) 后台转发 st:pdf-clipboard（对应 commands 快捷键 pdf-translate）可立即翻译当前剪贴板。 */
+   2) content script 在顶层 PDF 壳文档挂载（data-st-pdf=1），展示提示条与常驻「译」浮标；
+   3) 无 pdf-translate 快捷键、无 st-pdf-translate 剪贴板菜单、无 clipboardRead 权限；
+   4) 剪贴板变化不会自动弹面板；点常驻「译」浮标在无原生桥接时给出右键兜底提示，不读剪贴板；
+   5) background 发 st:open（右键菜单 selectionText）弹的是选区文字而非剪贴板；
+   6) 面板打开时挂遮罩，真实点击 PDF 空白处与右上角 × 都能关闭并撤掉遮罩。 */
 import http from 'node:http';
 
 export const meta = { name: 'selecttrans · 原生 PDF 预览翻译' };
@@ -43,6 +44,24 @@ function panelInfo(page) {
 }
 
 const backdropCount = (page) => page.evaluate(() => document.querySelectorAll('[data-st-pdf-backdrop="1"]').length);
+
+function pdfBtnBox(page) {
+  return page.evaluate(() => {
+    const host = document.getElementById('st-root-host-pdf-btn');
+    const btn = host && host.shadowRoot && host.shadowRoot.querySelector('.st-tip');
+    if (!btn) return null;
+    const r = btn.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, text: btn.textContent.trim(), w: r.width };
+  });
+}
+
+function hintText(page) {
+  return page.evaluate(() => {
+    const host = document.getElementById('st-root-host-hint');
+    const span = host && host.shadowRoot && host.shadowRoot.querySelector('.pill span');
+    return span ? span.textContent || '' : '';
+  });
+}
 
 function closeBtnCenter(page) {
   return page.evaluate(() => {
@@ -98,77 +117,91 @@ export default async function (t) {
     expect.truthy(urlNow.startsWith(`${base}/book.pdf`), 'URL 仍是原生 PDF 地址：' + urlNow);
     expect.truthy(!urlNow.includes('pdf-viewer'), '未跳转到内置阅读器');
 
-    /* ---- 快捷键命令注册检查 ---- */
     const sw = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 8000 });
-    const cmds = await sw.evaluate(() => chrome.commands.getAll());
-    const pdfCmd = cmds.filter((c) => c.name === 'pdf-translate')[0];
-    expect.truthy(pdfCmd && pdfCmd.shortcut, '快捷键命令 pdf-translate 已注册：' + (pdfCmd && pdfCmd.shortcut));
-    log('快捷键已注册：pdf-translate = ' + (pdfCmd && pdfCmd.shortcut));
+    const cmds = await sw.evaluate(() => (chrome.commands && chrome.commands.getAll ? chrome.commands.getAll() : []));
+    expect.equal(cmds.filter((c) => c.name === 'pdf-translate').length, 0, '不再注册 pdf-translate 快捷键');
+    const menuState = await sw.evaluate(async () => {
+      let oldMenu = false;
+      try { await chrome.contextMenus.update('st-pdf-translate', { title: 'x' }); oldMenu = true; } catch { /* 已移除 */ }
+      let lookupMenu = false;
+      try {
+        await chrome.contextMenus.update('st-lookup', { title: '用「划词译」翻译选中的内容' });
+        lookupMenu = true;
+      } catch { /* 不可更新 */ }
+      return { oldMenu, lookupMenu };
+    });
+    expect.equal(menuState.oldMenu, false, '不再注册 st-pdf-translate 剪贴板菜单');
+    expect.equal(menuState.lookupMenu, true, '选区右键菜单 st-lookup 已注册');
+    const manifest = await sw.evaluate(() => chrome.runtime.getManifest());
+    expect.equal((manifest.permissions || []).includes('clipboardRead'), false, 'manifest 不再申请 clipboardRead 权限');
+    log('无快捷键 / 无剪贴板权限 / 只保留选区右键菜单');
 
     const hintVisible = await page.evaluate(() => {
       const host = document.getElementById('st-root-host-hint');
       return Boolean(host && host.shadowRoot && host.shadowRoot.querySelector('.pill'));
     });
     expect.truthy(hintVisible, '原生 PDF 页展示划词操作提示条');
+    const pdfBtn = await waitFor(() => pdfBtnBox(page), { timeout: 4000, message: '常驻「译」浮标出现' });
+    expect.equal(pdfBtn.text, '译', '常驻浮标上写着「译」');
+    expect.truthy(pdfBtn.w >= 24, '常驻浮标命中区足够大');
 
-    /* ---- 场景 2：复制即自动弹出覆盖面板 ---- */
-    log('场景 2 · 聚焦状态下复制 PDF 文本后自动弹出翻译面板');
+    /* ---- 场景 2：剪贴板变化不自动弹面板，点浮标不读剪贴板 ---- */
+    log('场景 2 · 复制新文本不会自动弹面板，点常驻浮标不读剪贴板');
     await page.bringToFront();
     const writeClip = (text) => page.evaluate((t) => navigator.clipboard.writeText(t), text);
-    const focusState = await page.evaluate(() => document.hasFocus());
-    log('PDF 页 document.hasFocus() = ' + focusState);
-    expect.truthy(focusState, 'PDF 标签页处于聚焦状态（复制监听仅在聚焦时启用）');
+    const sentinel = 'CLIPBOARD_SENTINEL_DO_NOT_TRANSLATE';
+    await writeClip(sentinel);
+    await page.waitForTimeout(1500);
+    expect.equal(await panelInfo(page), null, '剪贴板变化后没有自动弹出面板');
+    expect.equal(await backdropCount(page), 0, '无面板时没有挂遮罩');
+    await page.mouse.click(pdfBtn.x, pdfBtn.y);
+    await page.waitForTimeout(600);
+    const afterBtn = await panelInfo(page);
+    expect.truthy(!afterBtn || afterBtn.text !== sentinel, '点击常驻浮标没有读剪贴板哨兵');
+    expect.equal(afterBtn, null, '无 AX 选区且无原生桥接时不弹面板');
+    expect.truthy((await hintText(page)).includes('右键'), '原生桥接不可用时提示改用右键菜单');
+    expect.truthy(Boolean(await pdfBtnBox(page)), '浮标点击后仍常驻');
 
-    await writeClip('baseline clipboard marker text');
-    await page.waitForTimeout(1000); // 等轮询把哨兵写进基线
+    /* ---- 场景 3：右键菜单 selectionText → st:open，弹选区而非剪贴板 ---- */
+    log('场景 3 · 选区右键菜单 st:open 打开选中文本（不是剪贴板）');
+    const openSelection = (text) => sw.evaluate(async (t) => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      await chrome.tabs.sendMessage(tab.id, { type: 'st:open', text: t });
+    }, text);
     const target1 = 'Serendipity guides curious learners forward.';
-    await writeClip(target1);
-
+    await openSelection(target1);
     await waitFor(async () => {
       const info = await panelInfo(page);
       return Boolean(info && info.text === target1);
-    }, { timeout: 10000, message: 'PDF 页自动弹出翻译面板且原文匹配' });
+    }, { timeout: 8000, message: '选区菜单打开面板' });
     const p1 = await panelInfo(page);
+    expect.equal(p1.text, target1, '面板展示的是选区文字');
+    expect.truthy(p1.text !== sentinel, '面板没有误读剪贴板哨兵：' + p1.text);
     expect.truthy(p1.w > 240 && p1.h > 100 && p1.y >= 0, '面板渲染在 PDF 视口内：' + JSON.stringify(p1));
+    expect.equal(await backdropCount(page), 1, '面板打开时挂上点击关闭遮罩');
+    expect.truthy(Boolean(await pdfBtnBox(page)), '面板打开时常驻「译」浮标仍在');
     log('PDF 页上面板位置与尺寸：' + JSON.stringify(p1));
 
-    /* ---- 场景 3：真实鼠标点击 PDF 空白处关闭面板 + 遮罩撤掉 ---- */
-    log('场景 3 · 真实点击 PDF 空白处与右上角 × 都能关闭面板');
-    expect.equal(await backdropCount(page), 1, '面板打开时挂上点击关闭遮罩');
+    /* ---- 场景 4：真实鼠标点击 PDF 空白处与右上角 × 都能关闭面板 ---- */
+    log('场景 4 · 真实点击 PDF 空白处与右上角 × 都能关闭面板');
     await page.mouse.click(1000, 700); // 面板之外的 PDF 内容区
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(400);
     expect.equal(await panelInfo(page), null, '点击 PDF 空白处关闭了面板');
     expect.equal(await backdropCount(page), 0, '关闭后遮罩已撤掉，不再挡 PDF 交互');
-    expect.equal(await panelInfo(page), null, '关闭后同一份剪贴板未触发重弹');
 
     const target2 = 'Evidence and patience build strong minds.';
-    await writeClip(target2);
+    await openSelection(target2);
     await waitFor(async () => {
       const info = await panelInfo(page);
       return Boolean(info && info.text === target2);
-    }, { timeout: 10000, message: '新复制内容再次弹出面板' });
+    }, { timeout: 8000, message: '再次右键菜单打开新选区面板' });
     const closeAt = await closeBtnCenter(page);
     expect.truthy(closeAt, '找到面板右上角关闭按钮');
     await page.mouse.click(closeAt.x, closeAt.y);
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(400);
     expect.equal(await panelInfo(page), null, '真实点击 × 关闭了面板');
     expect.equal(await backdropCount(page), 0, '关闭后遮罩已撤掉');
-
-    /* ---- 场景 4：快捷键路径 st:pdf-clipboard 直接翻当前剪贴板 ---- */
-    log('场景 4 · 手动命令路径（st:pdf-clipboard）翻译当前剪贴板');
-    await sw.evaluate(async () => {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      await chrome.tabs.sendMessage(tab.id, { type: 'st:pdf-clipboard' });
-    });
-    await waitFor(async () => {
-      const info = await panelInfo(page);
-      return Boolean(info && info.text === target2);
-    }, { timeout: 8000, message: 'st:pdf-clipboard 立即打开剪贴板翻译面板' });
-    expect.equal(await backdropCount(page), 1, '快捷键打开面板后同样挂上关闭遮罩');
-    await page.mouse.click(1000, 700);
-    await page.waitForTimeout(400);
-    expect.equal(await panelInfo(page), null, '快捷键打开的面板也能点 PDF 空白处关闭');
-    log('快捷键手动触发与关闭路径均通过');
+    log('选区右键翻译、剪贴板隔离与两种关闭路径均通过');
 
     log('浏览器日志：\n' + (logs.text() || '（无）'));
   } finally {

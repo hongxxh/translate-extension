@@ -27,6 +27,7 @@ export {
   dictLookup,
   getSettings,
   setSettings,
+  handleMenuClick,
   DEFAULT_SETTINGS,
   effectiveTargetLang,
   withTimeout,
@@ -35,12 +36,70 @@ export { buildLinks, fetchYoudaoJSON, parseYoudao, fetchWiktionary, fetchFreeDic
 export { buildPrompt, cleanOutput, hashStr, isSentenceText, isWordText, splitChunks, splitSentences, stripTags, textLooksZh } from '../shared/text';
 
 const MENU_ID = 'st-lookup';
+const NATIVE_HOST = 'com.selecttrans.selection_host';
 
 /** 统一把抛出的东西变成错误码字符串 */
 function errMsg(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string' && err) return err;
   return String(err ?? '');
+}
+
+let settingsNoticeTimer = 0;
+/* 仅在 settings:set 落盘后按需通知各标签页，合并连续改动；
+   避免每个标签页常驻 chrome.storage.onChanged（缓存写入等频繁操作都会触发）。 */
+function notifySettingsChanged(): void {
+  clearTimeout(settingsNoticeTimer);
+  settingsNoticeTimer = setTimeout(() => {
+    settingsNoticeTimer = 0;
+    void chrome.tabs.query({}).then((tabs) => {
+      for (const tab of tabs) {
+        if (tab.id == null) continue;
+        void chrome.tabs.sendMessage(tab.id, { type: 'st:settings-changed' }).catch(() => {});
+      }
+    }).catch(() => {});
+  }, 120);
+}
+
+export interface NativePdfSelection {
+  text: string;
+  rect: { x: number; y: number; width: number; height: number } | null;
+}
+
+/** 点击 PDF 常驻「译」浮标时按需调用 macOS 原生桥接读一次 AX 选区，不常驻、不轮询、不读剪贴板。 */
+export async function getNativePdfSelection(): Promise<{ ok: boolean; data?: NativePdfSelection; error?: string }> {
+  if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendNativeMessage) {
+    return { ok: false, error: 'NATIVE_HOST_UNAVAILABLE' };
+  }
+  try {
+    const res = await withTimeout(() => new Promise<{
+      ok?: boolean;
+      text?: string;
+      rect?: { x?: number; y?: number; width?: number; height?: number };
+      error?: string;
+    }>((resolve, reject) => {
+      chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: 'getSelection' }, (reply) => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(new Error(/not found/i.test(err.message || '') ? 'NATIVE_HOST_NOT_FOUND' : 'NATIVE_HOST_ERROR'));
+          return;
+        }
+        resolve(reply || { ok: false, error: 'NO_RESPONSE' });
+      });
+    }), 6000);
+    if (!res || res.ok !== true || !res.text) {
+      return { ok: false, error: (res && res.error) || 'NO_SELECTION' };
+    }
+    const r = res.rect;
+    const rect = r && Number.isFinite(r.x) && Number.isFinite(r.y)
+      && Number.isFinite(r.width) && Number.isFinite(r.height)
+      && r.width! > 0 && r.height! > 0
+      ? { x: r.x!, y: r.y!, width: r.width!, height: r.height! }
+      : null;
+    return { ok: true, data: { text: res.text, rect } };
+  } catch (err) {
+    return { ok: false, error: errMsg(err) };
+  }
 }
 
 function handleMessage(
@@ -59,6 +118,7 @@ function handleMessage(
           break;
         case 'settings:set':
           sendResponse({ ok: true, data: await setSettings((msg.payload || {}) as SettingsPatch) });
+          notifySettingsChanged();
           break;
         case 'ai:translate': {
           // 设置页「连通性测试」用：限制整个调用链，响应体卡住也会结束
@@ -69,6 +129,9 @@ function handleMessage(
           sendResponse({ ok: true, data });
           break;
         }
+        case 'st:pdf-selection':
+          sendResponse(await getNativePdfSelection());
+          break;
         case 'cache:clear':
           await cacheClear();
           sendResponse({ ok: true });
@@ -148,7 +211,7 @@ function createMenu(): void {
   try {
     chrome.contextMenus.create({
       id: MENU_ID,
-      title: '用「划词译」查询选中的内容',
+      title: '用「划词译」翻译选中的内容',
       contexts: ['selection'],
     });
   } catch {
@@ -156,23 +219,16 @@ function createMenu(): void {
   }
 }
 
+/** 选区统一来自浏览器右键菜单的 selectionText（普通网页与原生 PDF 选区都走这里，不读剪贴板）。 */
 function handleMenuClick(info: chrome.contextMenus.OnClickData, tab?: chrome.tabs.Tab): void {
-  if (info.menuItemId !== MENU_ID || !tab || !tab.id) return;
-  chrome.tabs.sendMessage(tab.id, { type: 'st:open', text: info.selectionText || '' }).catch(() => {});
+  if (!tab || !tab.id || !info || info.menuItemId !== MENU_ID) return;
+  const text = (info.selectionText || '').trim();
+  if (!text) return;
+  chrome.tabs.sendMessage(tab.id, { type: 'st:open', text }).catch(() => {});
 }
 
 function handleInstalled(): void {
   createMenu();
-}
-
-/** 全局快捷键：Chrome 原生 PDF 插件会把焦点关在插件里，只有 commands 能在浏览器层稳定收到。 */
-function handleCommand(command: string): void {
-  if (command !== 'pdf-translate') return;
-  chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-    const tab = tabs && tabs[0];
-    if (!tab || !tab.id) return;
-    chrome.tabs.sendMessage(tab.id, { type: 'st:pdf-clipboard' }).catch(() => {});
-  }).catch(() => {});
 }
 
 /** 挂上所有监听。service worker 里自动调用；测试环境（vm）里不调用。 */
@@ -181,9 +237,6 @@ export function attach(): void {
   chrome.runtime.onConnect.addListener(handleConnect);
   chrome.runtime.onInstalled.addListener(handleInstalled);
   chrome.contextMenus.onClicked.addListener(handleMenuClick);
-  if (chrome.commands && chrome.commands.onCommand) {
-    chrome.commands.onCommand.addListener(handleCommand);
-  }
 }
 
 const inServiceWorker = typeof chrome !== 'undefined'

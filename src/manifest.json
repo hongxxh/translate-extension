@@ -1,15 +1,9 @@
 {
   "manifest_version": 3,
   "name": "划词译 · SelectTrans",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "划词即译：聚合有道、柯林斯、Wiktionary、Free Dictionary 等权威词库，并可接入本地模型、DeepL、Microsoft Translator、Google、LibreTranslate 与自定义模型。",
-  "permissions": ["storage", "contextMenus", "clipboardRead"],
-  "commands": {
-    "pdf-translate": {
-      "suggested_key": { "default": "Alt+S", "mac": "MacCtrl+S" },
-      "description": "翻译剪贴板文字（PDF 预览里先选中文字按 ⌘C/Ctrl+C 复制）"
-    }
-  },
+  "permissions": ["storage", "contextMenus", "nativeMessaging"],
   "host_permissions": [
     "https://dict.youdao.com/*",
     "https://api.dictionaryapi.dev/*",

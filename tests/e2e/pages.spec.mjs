@@ -32,7 +32,7 @@ export default async function (t) {
     { timeout: 5000, message: '设置页加载' });
 
   const optInfo = await opt.evaluate(() => {
-    const ids = ['provider', 'targetLang', 'trigger', 'pdfAutoTranslate', 'azKey', 'azRegion', 'ggKey', 'lbBase',
+    const ids = ['provider', 'targetLang', 'trigger', 'azKey', 'azRegion', 'ggKey', 'lbBase',
       'lbKey', 'deeplKey', 'wbBase', 'sentPick', 'sentMode', 'sentPerSentence', 'sentDict',
       'src-youdao', 'src-collins', 'src-sentences', 'src-wiktionary', 'src-freedict', 'src-ydsimple',
       'azureCard', 'googleCard', 'libreCard', 'deeplCard', 'openaiCard', 'workbuddyCard'];

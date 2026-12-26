@@ -52,6 +52,16 @@ export function testTranslate(text: string): Promise<MessageResponse<TranslateRe
   return send('ai:translate', { text }, 50000) as Promise<MessageResponse<TranslateResult>>;
 }
 
+export interface PdfSelection {
+  text: string;
+  rect: { x: number; y: number; width: number; height: number } | null;
+}
+
+/** 原生 PDF 常驻「译」浮标：向 background 请求 macOS 辅助功能读到的当前选区 */
+export function getPdfSelection(): Promise<MessageResponse<PdfSelection>> {
+  return send('st:pdf-selection', undefined, 8000) as Promise<MessageResponse<PdfSelection>>;
+}
+
 export function clearCache(): Promise<MessageResponse<unknown>> {
   return send('cache:clear');
 }

@@ -87,7 +87,6 @@ async function loadSettings(): Promise<void> {
   $<HTMLSelectElement>('targetLang').value = s.targetLang;
   $<HTMLSelectElement>('trigger').value = s.trigger;
   $<HTMLSelectElement>('provider').value = s.provider || 'chrome-ai';
-  $<HTMLInputElement>('pdfAutoTranslate').checked = s.pdfAutoTranslate !== false;
   $<HTMLInputElement>('fallbackEnabled').checked = s.fallbackEnabled !== false;
   applyProvider(s.provider || 'chrome-ai');
 
@@ -136,10 +135,6 @@ function bind(): void {
   $<HTMLInputElement>('aiEnabled').addEventListener('change', (e) => save({
     aiEnabled: (e.target as HTMLInputElement).checked,
   }));
-  $<HTMLInputElement>('pdfAutoTranslate').addEventListener('change', (e) => save({
-    pdfAutoTranslate: (e.target as HTMLInputElement).checked,
-  }));
-
   $<HTMLSelectElement>('provider').addEventListener('change', (e) => {
     const p = (e.target as HTMLSelectElement).value as ProviderId;
     save({ provider: p });

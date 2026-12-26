@@ -1,7 +1,7 @@
-/* 词典区双击取词：在例句/释义里双击某个单词，面板切换成该词的翻译。
+/* 词典区单击取词：在例句/释义里单击某个单词，面板切换成该词的翻译。
    词典接口用本地路由桩返回，避免外网波动影响 E2E。 */
 
-export const meta = { name: 'selecttrans · 词典区双击查词' };
+export const meta = { name: 'selecttrans · 词典区单击查词' };
 
 const HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><style>
@@ -99,7 +99,7 @@ export default async function (t) {
   await waitFor(async () => (await box(page)) === 'serendipity' ? true : null,
     { timeout: 4000, message: '面板打开' });
 
-  // 在柯林斯例句里定位单词「something」的独立可点击 span
+  // 在柯林斯例句里定位单词「something」的独立可点击 span，并真实单击
   const target = await waitFor(() => page.evaluate(() => {
     const sr = document.getElementById('st-root-host')?.shadowRoot;
     if (!sr) return null;
@@ -123,9 +123,9 @@ export default async function (t) {
     };
   }), { timeout: 8000, message: '词典英文例句加载并定位到目标词' });
   expect.equal(target.cursor, 'pointer', '英文单词光标为可点击式样');
-  expect.equal(target.title, '双击查词', '英文单词带双击查词提示');
+  expect.equal(target.title, '单击查词', '英文单词带单击查词提示');
   expect.equal(target.cnWrapped, false, '中文释义未被包成可点击单词');
-  log('双击例句中的单词：' + target.word + '（' + target.from + '，x=' + Math.round(target.x) + ' y=' + Math.round(target.y) + ' ' + Math.round(target.w) + '×' + Math.round(target.h) + '，cursor=' + target.cursor + '）');
+  log('单击例句中的单词：' + target.word + '（' + target.from + '，x=' + Math.round(target.x) + ' y=' + Math.round(target.y) + ' ' + Math.round(target.w) + '×' + Math.round(target.h) + '，cursor=' + target.cursor + '）');
 
   await page.mouse.move(target.x, target.y);
   const hovered = await page.evaluate(() => {
@@ -136,9 +136,9 @@ export default async function (t) {
   expect.equal(hovered !== target.hoverBg, true, '悬停英文单词时出现高亮背景');
   log('悬停高亮：' + target.hoverBg + ' → ' + hovered);
 
-  await page.mouse.dblclick(target.x, target.y);
+  await page.mouse.click(target.x, target.y);
   await waitFor(async () => (await box(page)) === target.word ? true : null,
-    { timeout: 5000, message: '面板切换成被双击的单词' });
-  expect.equal(await box(page), target.word, '面板标题变为双击的单词：' + target.word);
+    { timeout: 5000, message: '面板切换成被单击的单词' });
+  expect.equal(await box(page), target.word, '面板标题变为单击的单词：' + target.word);
   log('已切换为「' + target.word + '」的翻译');
 }

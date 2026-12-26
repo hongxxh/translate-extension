@@ -19,9 +19,22 @@ Chrome 划词翻译扩展（Manifest V3）
 
 展示顺序：有道 → 柯林斯 → 词形变化 → 英英释义 → Free Dictionary → 简明释义。词典区块默认全部展开，点标题可收起。
 
-其余：结果本地缓存 7 天、右键菜单查询、触发方式可配置（气泡 / 自动 / Alt 划词）、发音播放、**AI 区块标题就是通道入口，面板内可直接切换并立即重译**（旁边还有「单条 / 对照」形态开关，句子模式下再多一个「译文 / 对照 / 原文」开关）；**鼠标移到下方词典释义/例句中的英文单词上会显示可点击式样（手型光标 + 高亮下划线），双击该词即可切换成它的翻译**。
+其余：结果本地缓存 7 天、右键菜单查询、触发方式可配置（气泡 / 自动 / Alt 划词）、**选中文本后单击选区显示「译」浮标、双击选区直接打开整段文字的翻译面板（双击单词也可直接查词）**、发音播放、**AI 区块标题就是通道入口，面板内可直接切换并立即重译**（旁边还有「单条 / 对照」形态开关，句子模式下再多一个「译文 / 对照 / 原文」开关）；**鼠标移到下方词典释义/例句中的英文单词上会显示可点击式样（手型光标 + 高亮下划线），单击该词即可切换成它的翻译**。
 
-**Chrome 原生 PDF 预览页翻译（不跳转、不替换阅读器）**：直接打开的 PDF 链接（`xxx.pdf` 或响应头 `application/pdf` 的地址、本地 `file://` PDF）**保留在 Chrome 原生 PDF 查看器中预览**，原生选区高亮、缩放翻页都不变。由于 Chrome 原生 PDF 的文字渲染在内部 PDFium 插件层，**不向扩展暴露 DOM 文本、选区事件和右键菜单 `selectionText`**，因此鼠标一划就自动弹气泡在原生 PDF 上无法做到。本扩展采用已实测可用的方式：**在原生 PDF 预览里选中文字 → 按 `⌘C`（Windows 按 `Ctrl+C`）复制 → 扩展自动在 PDF 页面上直接弹出翻译面板**（带词典和 AI 翻译）。只有当前**聚焦且可见**的 PDF 标签页才会监听剪贴板变化，切去别的应用再切回会先重建基线，不会误翻你在外部复制的剪贴板；关掉面板后同一份剪贴板不会反复弹，复制新内容才会再次弹出。**关闭面板**：点面板右上角 `×`，或直接点 PDF 页面上的空白处即可关闭（关闭后透明点击层自动撤掉，PDF 的选区、滚动与工具栏不受影响）。也可以复制后按快捷键**立即翻译剪贴板**（默认 Mac `Ctrl+S`、Windows/Linux `Alt+S`，可在 `chrome://extensions/shortcuts` 自定义）。设置页第 9 节「PDF 预览页」可关闭「复制即自动翻译」，只保留快捷键手动触发。
+**Chrome 原生 PDF 预览页翻译（不跳转、不替换阅读器、不读剪贴板、不轮询、无快捷键）**：直接打开的 PDF 链接（`xxx.pdf` 或响应头 `application/pdf` 的地址、本地 `file://` PDF）**保留在 Chrome 原生 PDF 查看器中预览**，原生选区高亮、缩放翻页都不变。Chrome 原生 PDF 的文字渲染在内部 PDFium 插件层，不向页面脚本暴露 DOM 文本与选区事件，因此「选中即弹气泡」做不到，但有两种不依赖复制的入口：
+
+- **macOS 常驻「译」浮标**：选中文字后点右侧常驻「译」浮标，扩展按需通过 macOS 辅助功能 API（`AXSelectedText` / `AXSelectedTextMarkerRange` / `AXBoundsForTextMarkerRange`）读取当前选区文字与位置，面板紧贴选区弹出。首次使用需安装原生桥接并授权，见下方「macOS 原生选区桥接」。
+- **右键菜单（全平台兜底）**：选中文字后右键点「用「划词译」翻译选中的内容」，浏览器通过 `info.selectionText` 直接把选区交给扩展。
+
+两者都**无需按 `⌘C` / `Ctrl+C` 复制，也不依赖剪贴板或快捷键**。**关闭面板**：点面板右上角 `×`，或直接点 PDF 页面上的空白处即可关闭（关闭后透明点击层自动撤掉，PDF 的选区、滚动与工具栏不受影响）。
+
+#### macOS 原生选区桥接（常驻「译」浮标）
+
+```bash
+bash tools/install-macos-selection-host.sh [解压后的扩展目录 ...]
+```
+
+脚本会编译 `tools/selecttrans-selection-host.swift` 到 `~/Library/Application Support/SelectTrans/selecttrans-selection-host`，并写入 Chrome / Chrome for Testing / Chromium 的 Native Messaging host 清单（`allowed_origins` 按扩展目录路径推导，可传多个目录）。然后到 **系统设置 → 隐私与安全性 → 辅助功能** 勾选该桥接程序，并回 `chrome://extensions` 点扩展「重新加载」。桥接只在点击浮标时被调用一次，不常驻、不轮询、不读剪贴板；未安装或未授权时浮标会提示改用右键菜单。
 
 普通 `http/https/file` 网页的跨域子 iframe、`about:blank`/`data:` 帧照常支持划词气泡（`<240×120` 的微小 iframe 除外）。`chrome://` 与 Chrome 应用商店页属浏览器禁区无法注入。本地 `file://` 网页或 PDF 若没生效，请在 `chrome://extensions` 详情页开启「允许访问文件网址」。
 
@@ -88,7 +101,7 @@ Chrome 内置 AI 在**页面上下文（content script）**里调用 —— Web 
 ### 方式一：下载 ZIP 压缩包安装（推荐日常使用）
 
 1. **获取压缩包**：
-   - 从发布页 / 分发链接下载 `selecttrans-<版本号>.zip`（如 `selecttrans-2.2.0.zip`）；或在项目根目录直接取已打好的包。
+   - 从发布页 / 分发链接下载 `selecttrans-<版本号>.zip`（如 `selecttrans-2.3.0.zip`）；或在项目根目录直接取已打好的包。
    - 自己打包：在本项目目录执行 `npm install && npm run zip`，会在**项目根目录**生成 `selecttrans-<版本号>.zip`。
    - 注意：zip **不能直接拖进 Chrome 安装**，里面打包的是已构建好的扩展文件（`manifest.json` 在压缩包最外层），必须先解压。无需在解压目录里跑 `npm install`。
 2. **解压到固定目录**：解压到一个不会被随手移动或删除的位置，例如 `~/Extensions/selecttrans/`。后续升级要覆盖同一个目录，路径变了 Chrome 会当成新扩展分配新 ID。
@@ -97,9 +110,9 @@ Chrome 内置 AI 在**页面上下文（content script）**里调用 —— Web 
    - 点击左上角 **「加载已解压的扩展程序」**，选中刚才解压的文件夹（选中的这一层里应直接能看到 `manifest.json`）。
    - 点工具栏拼图图标，把「划词译」固定到工具栏。词典开箱即用；AI 通道默认使用本机 Chrome 内置模型或免费机器翻译，DeepL/OpenAI 等密钥在设置页自行填写。
 4. **权限与常用开关**：
-   - 跨域请求词典/翻译接口、自定义模型地址需要网站访问权限（含 `http://*/*`、`https://*/*`）；`clipboardRead` 权限用于在原生 PDF 预览页读取你复制（⌘C / Ctrl+C）的选中文本（仅在 PDF 标签页聚焦可见时读取，或用快捷键主动触发时读取）。
+   - 跨域请求词典/翻译接口、自定义模型地址需要网站访问权限（含 `http://*/*`、`https://*/*`）；扩展不申请剪贴板权限，原生 PDF 选区通过 macOS 辅助功能桥接（常驻浮标）或右键菜单传递。
    - **本地 `file://` 网页或 PDF** 若要使用，需到 `chrome://extensions` → 本扩展「详情」→ 打开 **「允许访问文件网址」**，然后刷新已打开的文件页。
-   - 若希望 PDF 内不要「复制即弹面板」，到设置页第 9 节关闭「在 Chrome 原生 PDF 预览中，选中文字复制后自动翻译」，之后用快捷键（默认 Mac `Ctrl+S`、其他平台 `Alt+S`）手动触发即可。
+   - **在设置页改完任何选项立即生效，已打开的网页和翻译面板不需要刷新**：触发方式、翻译通道、目标语言、词典来源、AI 开关等都会实时同步到所有标签页。
 5. **以后升级怎么装**：
    - 下载新版 zip，解压后把里面的所有文件**覆盖到原来的解压目录**，回到 `chrome://extensions` 点扩展卡片上的「重新加载」。
    - 设置、密钥与缓存都存在原扩展 ID 下，覆盖同一路径不会丢。**不要**解压到新文件夹再加载第二份（会产生两个扩展、两套划词浮标）。
@@ -140,7 +153,7 @@ selecttrans/
 ├── src/
 │   ├── manifest.json      # MV3 清单（路径相对 dist/ 根目录）
 │   ├── background/        # service worker
-│   │   ├── index.ts       # 消息路由 / 长连接 / 右键菜单 / PDF 剪贴板快捷键命令
+│   │   ├── index.ts       # 消息路由 / 长连接 / 右键菜单 / macOS 原生选区桥接
 │   │   ├── TranslationService.ts   # 目标语言判定、缓存、降级、逐句对照
 │   │   ├── dictionary.ts  # 权威词典聚合
 │   │   └── providers/     # 每条通道一个文件 + 注册表
@@ -156,7 +169,10 @@ selecttrans/
 │   └── icons/
 ├── tools/
 │   ├── gen-icons.py       # 图标生成器
-│   └── gen-preview.py     # 面板静态预览生成器
+│   ├── gen-preview.py     # 面板静态预览生成器
+│   ├── selecttrans-selection-host.swift  # macOS 原生选区桥接（Native Messaging host）
+│   └── install-macos-selection-host.sh   # 编译桥接并写入 host 清单
+│   └── codebuddy-bridge.mjs              # WorkBuddy 本机桥接
 ├── tests/e2e/             # 端到端冒烟（用全局 testkit 跑，无需在本项目装 playwright）
 ├── demo.html              # 面板效果预览（真实数据静态渲染）
 ├── test-smoke.js          # 词典解析冒烟测试

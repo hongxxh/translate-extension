@@ -36,7 +36,7 @@ src/
 │       ├── settings.ts           # DEFAULT_SETTINGS + mergeSettings / applyPatch / getSettings / setSettings
 │       └── cache.ts              # cacheKey / cacheGet / cacheSet / cacheClear（300 条，按时间戳淘汰）
 ├── background/                   # service worker：唯一有权调用远程 API 的上下文
-│   ├── index.ts                  # 消息路由 / onConnect 流式 / 右键菜单 / commands 快捷键 pdf-translate / attach()
+│   ├── index.ts                  # 消息路由 / onConnect 流式 / 右键菜单 / macOS 原生选区桥接 / attach()
 │   ├── TranslationService.ts     # runOnce（缓存→通道→兜底→清洗→回写）、aiTranslate（逐句优先走 Provider.translateMany 批量）、aiTranslateParallel
 │   ├── dictionary.ts             # buildLinks / fetchYoudaoJSON / parseYoudao / fetchWiktionary /
 │   │                             # fetchFreeDictionary / fetchYoudaoSuggest / dictLookup
@@ -48,9 +48,9 @@ src/
 │       ├── FreeMTProvider.ts / ChromeAiProvider.ts
 ├── content/                      # 划词交互层（IIFE，页面上下文）
 │   ├── index.ts                  # 幂等注入；原生 PDF 顶层壳(document.contentType==='application/pdf')正常挂载不跳转；<240×120 子 iframe 跳过
-│   ├── TranslationController.ts  # 编排：选区 → 气泡 → 面板 → 翻译（并列/单条分流）；原生 PDF 壳剪贴板监听 pollPdfClipboard + st:pdf-clipboard + 提示条
+│   ├── TranslationController.ts  # 编排：选区 → 气泡 → 面板 → 翻译（并列/单条分流）；收到 st:settings-changed 按需同步设置并刷新已开面板；原生 PDF 壳常驻「译」浮标按需读 AX 选区 + 收 st:open（无轮询、无剪贴板、无快捷键）
 │   ├── selection/
-│   │   ├── SelectionManager.ts   # mouseup / mousedown / keydown / selectionchange / scroll / resize
+│   │   ├── SelectionManager.ts   # mouseup / dblclick / mousedown / keydown / selectionchange / scroll / resize
 │   │   └── selection-utils.ts    # clamp / apply / place / placeTip / rectUsable / rangeRect / readSelection
 │   ├── ui/
 │   │   ├── shadow-root.ts        # HOST_ID / TIP_HOST_ID / mountHost / h / svgIcon / isOwnHost
@@ -65,10 +65,13 @@ src/
 ```
 
 ### `src/manifest.json`
-MV3 v2.2.0。`permissions`: `storage`、`contextMenus`、`clipboardRead`（不再要 `webNavigation`/`webRequest`）。`commands.pdf-translate`：`suggested_key` 为 `{ default: 'Alt+S', mac: 'MacCtrl+S' }`。`host_permissions`: 有道 / dictionaryapi.dev / freedictionaryapi.com / MyMemory / Azure / Google / DeepL（含 api-free）/ `http://*/*` + `https://*/*`（自定义模型与本地 Ollama 需要）+ `file:///*`。`background.service_worker` = `background/index.js`；`content_scripts` 注入 `content/index.js`（`document_idle`，`matches` 为 `http://*/*`、`https://*/*`、`file://*/*`，`all_frames: true` + `match_about_blank: true` + `match_origin_as_fallback: true`，覆盖跨域子 iframe 与 `about:blank`/`data:` 帧；`content/index.ts` 对 `<240×120` 的子 iframe 不挂载）；`action.default_popup` = `popup/index.html`；`options_ui.page` = `options/index.html`（`open_in_tab`）。
+MV3 v2.3.0。`permissions`: `storage`、`contextMenus`、`nativeMessaging`（**不再申请 `clipboardRead`，也不声明任何 `commands` 快捷键**；`webNavigation`/`webRequest` 同样不要）。`host_permissions`: 有道 / dictionaryapi.dev / freedictionaryapi.com / MyMemory / Azure / Google / DeepL（含 api-free）/ `http://*/*` + `https://*/*`（自定义模型与本地 Ollama 需要）+ `file:///*`。`background.service_worker` = `background/index.js`；`content_scripts` 注入 `content/index.js`（`document_idle`，`matches` 为 `http://*/*`、`https://*/*`、`file://*/*`，`all_frames: true` + `match_about_blank: true` + `match_origin_as_fallback: true`，覆盖跨域子 iframe 与 `about:blank`/`data:` 帧；`content/index.ts` 对 `<240×120` 的子 iframe 不挂载）；`action.default_popup` = `popup/index.html`；`options_ui.page` = `options/index.html`（`open_in_tab`）。
 原生 PDF 平台边界（已用 headed Chromium + OS 级真实输入实测，**不要改回内置阅读器/自动跳转**）：
-- Chrome 原生 PDF 查看器的文字渲染在 PDFium 原生插件 C++ 层（顶层 URL 仍是 `xxx.pdf`，`document.contentType==='application/pdf'`，子 OOPIF 是内置扩展 `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html`）。**文本 DOM、选区、mouseup/contextmenu/selectionchange/copy 事件、contextMenus 的 onShown/onClicked（selectionText）、`execCommand('copy')` 都拿不到 PDF 选区**。`chrome://` 与 Chrome 应用商店页同样禁止注入。
-- **可行的原生 PDF 预览方案**：顶层 `application/pdf` 壳文档会注入我们的 content script，`position:fixed; z-index:2147483647` 的 Shadow DOM 面板能直接盖在原生 PDF 上面；在 manifest 声明 `clipboardRead` 且顶层文档 `document.hasFocus()===true` 时 `navigator.clipboard.readText()` 能读到用户在 PDF 里真实 `⌘C/Ctrl+C` 复制的选区文字（PDFium 插件持有焦点时顶层 `hasFocus()` 依然为 true）。因此工作流是「原生 PDF 里选中 → `⌘C`/`Ctrl+C` → 自动弹出翻译面板」+ 全局快捷键 `pdf-translate`（走 `chrome.commands.onCommand` → 向当前活动 tab 发 `st:pdf-clipboard` → 立即读剪贴板开面板）。鼠标纯划词不按键自动弹在原生 PDF 上做不到，不要向用户承诺。
+- Chrome 原生 PDF 查看器的文字渲染在 PDFium 原生插件 C++ 层（顶层 URL 仍是 `xxx.pdf`，`document.contentType==='application/pdf'`，子 OOPIF 是内置扩展 `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html`）。**文本 DOM、选区、mouseup/contextmenu/selectionchange/copy 事件、`execCommand('copy')` 都拿不到 PDF 选区**；MV3 service worker 也没有 `contextMenus.onShown`。`chrome://` 与 Chrome 应用商店页同样禁止注入。
+- **可行的原生 PDF 预览方案（macOS 实测确认）**：两条事件驱动入口，都不读剪贴板、不轮询、不设快捷键：
+  1. **常驻「译」浮标（macOS 辅助功能）**：`tools/selecttrans-selection-host.swift` 编译为 Native Messaging host（`com.selecttrans.selection_host`），点击浮标时 background 发 `st:pdf-selection` → `chrome.runtime.sendNativeMessage` 按需读一次 AX 选区。Chrome 的 PDF 正文/PDFium 选区走 **TextMarker 体系**（`AXSelectedText` / `AXSelectedTextMarkerRange` + `AXStringForTextMarkerRange` + `AXBoundsForTextMarkerRange`），**不是 `AXSelectedTextRange` / `AXBoundsForRange`**（后者在 Chrome 上返回退化矩形 `(0,900 0×0)`）。用第一个 `AXWebArea` 的 `AXPosition` 作为视口原点，把选区屏幕矩形换算成视口坐标；Chrome 在检测到持续 AX 查询后会异步构建渲染器无障碍树（轮询最多 12×250ms 即可，无需 `--force-renderer-accessibility` 或 VoiceOver）。实测返回文本与视口矩形和蓝色选区完全吻合。安装见 `tools/install-macos-selection-host.sh`（编译二进制 + 写 host 清单 + 按 Chrome 路径→ID 算法推导 `allowed_origins`），用户需在 macOS「系统设置 → 隐私与安全性 → 辅助功能」勾选桥接程序；Chrome 从 M78 起对 native messaging host 做 disclaim responsibility，权限记在 host 自己名下。
+  2. **右键菜单兜底（全平台）**：`st-lookup`（`contexts:['selection']`）的 `info.selectionText` → `st:open`，顶部 `application/pdf` 壳收到后用 `openPanel(text, pdfAnchorRect(), 'below')` 展示。
+- 顶层 `application/pdf` 壳文档注入 content script，`position:fixed; z-index:2147483647` 的 Shadow DOM 面板盖在 PDF 上。纯鼠标选中自动弹气泡在原生 PDF 上做不到，不要向用户承诺。
 - `file://` 若没生效需在 `chrome://extensions` 开启「允许访问文件网址」。
 
 ### background 侧要点
@@ -78,28 +81,30 @@ MV3 v2.2.0。`permissions`: `storage`、`contextMenus`、`clipboardRead`（不�
 - 所有远程 `fetch` 走 `shared/async.ts`：单请求 20s、词典 12s；长连接和连通性测试有 45s 总 deadline，重复 `start` / 断连会取消旧任务。
 - 长连接只接 `port.name === 'ai'`，`start` 后回推 `chan` / `partial` / `done` / `error`；并列模式不发 `done`（主容器是 grid，清它会把两列一起抹掉）。
 - `dictLookup` 按 `settings.sources` 只请求开着的来源，任一失败置 `partial = true`；展示顺序固定：有道 → 柯林斯 → 词形 → Wiktionary → Free Dictionary → 有道简明。
-- 快捷键 `commands.onCommand('pdf-translate')`（`handleCommand`）查 `tabs.query({active:true,currentWindow:true})` 后 `tabs.sendMessage(tab.id, {type:'st:pdf-clipboard'})`；消息协议 `protocol.ts` 已含 `st:pdf-clipboard`（background → content）。
+- 选区右键菜单只有一个：`st-lookup`（`contexts:['selection']`，标题「用「划词译」翻译选中的内容」），`handleMenuClick` 取 `info.selectionText` 后发 `st:open`（background → content）；普通网页与原生 PDF 选区共用这一条，没有 `st-pdf-translate`、没有 `commands.pdf-translate`、没有 `st:pdf-clipboard`。
+- `st:pdf-selection`（content → background）：`getNativePdfSelection()` 调 `com.selecttrans.selection_host` 的 `{action:'getSelection'}`，6s 超时，返回 `{ok, data:{text, rect}, error}`；错误码 `NATIVE_HOST_NOT_FOUND` / `NATIVE_HOST_UNAVAILABLE` / `AX_NOT_TRUSTED` / `CHROME_NOT_FRONTMOST` / `NO_SELECTION` / `AX_UNAVAILABLE` 由 content 转成右键兜底提示。
 - `attach()` 只在 service worker 环境自动执行（`chrome.runtime.onMessage` 存在且无 `document`），`test-*.js` 的 vm 沙箱里不会挂监听。
 
 ### content 侧要点
-- 宿主 id：`st-root-host`（面板）、`st-root-host-tip`（气泡）、`st-root-host-hint`（PDF 页操作提示条 `showPdfHint`）；`isOwnHost()` 判断事件是否发生在自己的浮层里（`st-root-host` 前缀都匹配）。
-- **原生 PDF 预览模式**：`isPdfShell = window===window.top && document.contentType==='application/pdf'`。进入时在 `<html>` 上标 `data-st-pdf="1"`，每 600ms 跑 `pollPdfClipboard`（只有 `document.visibilityState==='visible' && document.hasFocus()` 才读剪贴板）；首次成功读取或 `focus`/`visibilitychange` 只记基线不触发，之后剪贴板文本变化且 `settings.pdfAutoTranslate !== false` 才用 `openPanel(text, pdfAnchorRect(), 'below')` 弹面板（`pdfClipLast` 去重保证关面板后不重弹）。收到 `st:pdf-clipboard` 时走 `openClipboardViaShortcut` 立即读剪贴板开面板（不受 `pdfAutoTranslate` 限制）。`TranslationPanel.open(rect, prefer)` 的 `prefer` 默认 `'above'`，PDF 模式传 `'below'` 避开顶部工具栏。
+- 宿主 id：`st-root-host`（面板）、`st-root-host-tip`（气泡）、`st-root-host-hint`（PDF 页操作提示条 `showPdfHint`）、`st-root-host-pdf-btn`（PDF 常驻「译」浮标）；`isOwnHost()` 判断事件是否发生在自己的浮层里（`st-root-host` 前缀都匹配）。
+- **原生 PDF 预览模式（无轮询、无剪贴板、无快捷键）**：`isPdfShell = window===window.top && document.contentType==='application/pdf'`。进入时在 `<html>` 上标 `data-st-pdf="1"`，展示操作提示条与右侧常驻「译」浮标（`st-root-host-pdf-btn`，开关面板都不消失，`resize` 时重定位）。点击浮标走 `openPdfSelection()` → `getPdfSelection()`，有 AX 矩形时用 `openPanel(text, DOMRect(rect), 'above')` 贴选区展示，否则 `openPanel(text, pdfAnchorRect(), 'below')`；失败时显示提示条引导右键菜单。`onRuntimeMessage` 收到 `st:open`（来自右键菜单 `info.selectionText`）后用 `openPanel(text, pdfAnchorRect(), 'below')` 弹面板。`TranslationPanel.open(rect, prefer)` 的 `prefer` 默认 `'above'`，PDF 兜底位置传 `'below'` 避开顶部工具栏。
 - **PDF 页关闭面板**：PDFium 插件吞掉其区域内的 `mousedown`，普通网页的 `onOutsideDown` 在 PDF 页失效。故 `isPdfShell` 下 `openPanel` 会挂 `showPdfBackdrop()`（`st-root-host-backdrop`，`data-st-pdf-backdrop="1"`，`z-index:2147483646` 比面板低 1、`top:52px` 不挡 PDF 工具栏），`pointerdown` 即 `closePanel()`；`closePanel()` 里 `hidePdfBackdrop()` 撤掉遮罩恢复 PDF 交互。关闭按钮 `.st-close` 用 `pointerdown` 触发（不等可能被抢走的 `click`），`styles.css` 里 `::before{inset:-11px}` 把命中区从 22px 扩大到 44px。
 - 定位：`place`（面板，above 优先）/ `placeTip`（气泡，右下优先逐边翻转）；`clamp` **无条件**把浮层夹在视口内。
 - 选区：`rangeRect` **倒着找第一个有面积的 rect**（跨行选区末尾常是零宽的）；`readSelection` 处理 INPUT/TEXTAREA 的 `selectionStart/End`。
 - 面板 `TranslationPanel` 的构造参数是 `getSettings: () => Settings`——设置要「活读」，开关改完设置后标签才能同步刷新。
+- **options 改设置无需刷新网页（按需通知，不常驻 storage 监听）**：background 在 `settings:set` 落盘后 120ms 防抖，向所有标签页发一次 `st:settings-changed`；content 侧 `TranslationController.applySettings` 收到后读一次设置并更新 `this.settings`（`SelectionManager` / `startAi` / 面板都活读），面板正开着时再 180ms 防抖后 `openPanel` 重建一次，让词典来源、通道、AI 开关等立刻生效。刻意不在每个标签页常驻 `chrome.storage.onChanged`（缓存写入等频繁操作都会触发，太耗性能）。由 `tests/e2e/settings-live.spec.mjs` 守住（options 改 trigger/aiEnabled → 已打开网页不刷新即生效）。
 - 渲染一律 `textContent`，绝不把选中文本拼进 `innerHTML`；词典 block 与双语例句默认展开（`det.open = true`）。
 - 本机通道 `runChromeAi` 返回 `boolean`，false 表示不可用 → 交给 background 走降级链；45s 无响应抛 `TIMEOUT`，直接停止且不进入降级链，异常/取消都销毁模型资源。
 - 自动化就绪信号：`document.documentElement[data-st-ready=1]`（E2E 依赖它）。
 
 ### 设置结构 `DEFAULT_SETTINGS`（`src/shared/storage/settings.ts`）
-顶层：`targetLang`、`trigger`、`pdfAutoTranslate`（默认 `true`）、`aiEnabled`、`provider`、`fallbackEnabled`、`minLen`、`maxLen`、`cacheDays`
+顶层：`targetLang`、`trigger`、`aiEnabled`、`provider`、`fallbackEnabled`、`minLen`、`maxLen`、`cacheDays`（旧版 `pdfAutoTranslate` 已移除，`mergeSettings` 会清理）
 分组：`openai{baseUrl,apiKey,model}`、`deepl{apiKey}`、`azure{apiKey,region}`、`google{apiKey}`、`libre{baseUrl,apiKey}`、`workbuddy{baseUrl}`（本机桥接，默认 `http://127.0.0.1:34578`）、`sentence{provider,providers,mode,perSentence,dict}`（`providers: ProviderId[]` 是第 8 节复选框组：0 项跟随主通道、1 项单通道、≥2 项句子并列对照；`mergeSettings` 会把旧版 `provider` 自动迁移为 `providers`）、`compare{enabled,providers}`（默认 `chrome-ai + deepl`）、`sources{youdao,collins,sentences,wiktionary,freedict,ydsimple}`
 
 ### `src/options/index.ts`
 13 节：1 通道 / 2 自定义模型 / 3 DeepL / 4 Azure / 5 Google / 6 LibreTranslate / 7 WorkBuddy（本机桥接）/ 8 句子翻译 / 9 翻译行为 / 10 词典来源 / 11 连通性测试 / 12 使用要点 / 13 备份与恢复（导出/导入整份设置 JSON，含凭据；换扩展 ID 重装后恢复用）。
 `CARD_OF`（8 个通道各对应一张卡片，含无凭据的 `chromeAiCard` / `freeMtCard`）+ `applyProvider` 按所选通道显隐卡片，**并把 `providerField`（主通道下拉）移入该卡片顶部的 `.provider-slot`**（下拉紧挨下方凭据输入框，初始落点是隐藏的 `#providerHomeSlot`），同时更新 `providerHint`；`loadSettings` 回显；`bind` 里每个控件各自 `settings:set`；`runTest` 走 `ai:translate`。
-DOM 契约（改 id 必须同步两边）：`provider`、`providerField`、`providerHint`、`chromeAiCard/freeMtCard`、`openaiCard/deeplCard/azureCard/googleCard/libreCard/workbuddyCard`、`azKey/azRegion`、`ggKey`、`lbBase/lbKey`、`wbBase`、`sentPick/sentMode/sentPerSentence/sentDict`（第 8 节专用通道是复选框组 `#sentPick`，已无 `#sentProvider` 下拉）、`src-youdao/collins/sentences/wiktionary/freedict/ydsimple`、`aiEnabled`、`pdfAutoTranslate`、`testInput/runTest/testOut`、`cmpEnabled/cmpPick`、`exportSettings/importSettings/importFile/backupOut`。
+DOM 契约（改 id 必须同步两边）：`provider`、`providerField`、`providerHint`、`chromeAiCard/freeMtCard`、`openaiCard/deeplCard/azureCard/googleCard/libreCard/workbuddyCard`、`azKey/azRegion`、`ggKey`、`lbBase/lbKey`、`wbBase`、`sentPick/sentMode/sentPerSentence/sentDict`（第 8 节专用通道是复选框组 `#sentPick`，已无 `#sentProvider` 下拉）、`src-youdao/collins/sentences/wiktionary/freedict/ydsimple`、`aiEnabled`、`testInput/runTest/testOut`、`cmpEnabled/cmpPick`、`exportSettings/importSettings/importFile/backupOut`。
 
 ### `src/popup/index.ts`
 `provider` 下拉 8 项、目标语言、触发方式、并列对照、词典来源（6 项）、设置、清缓存。`KEY_OF` 判断当前通道是否缺密钥 → `renderAuth` 显示状态点与提示。
@@ -115,22 +120,23 @@ npm run build         # esbuild → dist/
 node test-providers.js   # 通道契约 + 超时/取消/防循环：stub fetch，无需密钥
 node test-bridge.js      # 假 CLI：排队超时、断连 kill、总超时 kill，不消耗模型凭据
 node test-smoke.js       # 解析冒烟：真实请求有道 / Wiktionary / MyMemory
-testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs tests/e2e/compare-isolation.spec.mjs tests/e2e/dict-dblclick.spec.mjs --extension=dist
+testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e2e/pdf-native.spec.mjs tests/e2e/compare-isolation.spec.mjs tests/e2e/dict-click.spec.mjs tests/e2e/select-click.spec.mjs tests/e2e/settings-live.spec.mjs --extension=dist
 ```
 
 - 必须**贴出验证日志**，不允许凭感觉说"完成了"。
 - `test-providers.js` / `test-smoke.js` 用 `vm` 加载 **`dist/background/index.js`**（IIFE，全局名 `SelectTransBackground`），用的是 `sandbox.SelectTransBackground` 这个接口对象；所以改了 background 的导出就要同步测试里的 `api.xxx`。它们是 **CJS**（`require`），项目 package.json 没有 `"type": "module"`。
 - `build.mjs` 的四个入口：`background/index.ts`（`globalName: SelectTransBackground`）、`content/index.ts`、`popup/index.ts`、`options/index.ts`（均 IIFE）；另外静态拷贝 manifest、popup/options 两个 html 与 icons。`css` 走 `loader: {'.css':'text'}`。项目无 `pdfjs-dist` 依赖、无内置 PDF 阅读器、无 PDF 自动跳转（用户明确要求保留 Chrome 原生 PDF 预览）。
-- 原生 PDF E2E 由 `tests/e2e/pdf-native.spec.mjs` 守着：断言 `.pdf` 直链不跳转、`data-st-pdf=1`、聚焦下复制新文本自动弹出 `.st-word` 匹配的面板、关面板后同剪贴板不重弹、`chrome.commands.getAll()` 含 `pdf-translate`、后台发 `st:pdf-clipboard` 立即弹面板。
+- 原生 PDF E2E 由 `tests/e2e/pdf-native.spec.mjs` 守着：断言 `.pdf` 直链不跳转、`data-st-pdf=1`、`chrome.commands.getAll()` 不含 `pdf-translate`、`st-pdf-translate` 菜单不存在、常驻 `st-root-host-pdf-btn` 存在、剪贴板变化不自动弹面板（无轮询）、后台发 `st:open`（模拟右键菜单 selectionText）立即弹 `.st-word` 匹配且**不等于剪贴板哨兵**的面板、点 PDF 空白处与右上角 × 都能关闭并撤掉遮罩。macOS 原生桥接本体由 `tools/selecttrans-selection-host.swift` + `tools/install-macos-selection-host.sh` 提供，用真实 Chrome + OS 级拖选实测（native messaging 帧返回选区文本与视口矩形）。
 - **同步结构图**：只要改了下面这些"接口"，就在同一次改动里更新本文档的「代码结构」——地图过期比没有地图更糟：
   - `chrome.runtime` 消息类型、`onConnect` 端口名与回推事件名（`chan`/`partial`/`done`/`error`）
   - `DEFAULT_SETTINGS` 字段（含 `sentence` / `compare` / `sources` 子结构）
   - 翻译通道的增删（`PROVIDERS` 注册表、`PARALLEL_ALLOWED`）
   - Shadow DOM 宿主 id（`st-root-host` / `st-root-host-tip`）与面板 CSS 类名
-- 词典区双击取词：`TranslationPanel.appendLookupText` 把 `.st-def-t` / `.st-ex-en` / `.st-sent-en` 里的英文单词拆成 `.st-lookup-word` span（`cursor:pointer` + 悬停高亮下划线，`title="双击查词"`；中文与 `n.` 等缩写不包），`TranslationPanel.handleDictDblClick` + `wordAtPoint`（Chrome 在 `dblclick` 派发时选区尚未落定，且 Shadow DOM 下 `caretRangeFromPoint` 退回宿主外，必须用 Range 矩形命中单词），回调 `onLookupWord` → `TranslationController.openPanel`；由 `tests/e2e/dict-dblclick.spec.mjs` 守住（含可点击光标与悬停高亮断言）
+- 词典区单击取词：`TranslationPanel.appendLookupText` 把 `.st-def-t` / `.st-ex-en` / `.st-sent-en` 里的英文单词拆成 `.st-lookup-word` span（`cursor:pointer` + 悬停高亮下划线，`title="单击查词"`；中文与 `n.` 等缩写不包），`TranslationPanel.handleDictClick` 优先取被点中的 `.st-lookup-word`（避免页面残留旧选区盖掉目标词）、再退回 `wordAtPoint`（Shadow DOM 下 `caretRangeFromPoint` 退回宿主外，必须用 Range 矩形命中单词），回调 `onLookupWord` → `TranslationController.openPanel`；由 `tests/e2e/dict-click.spec.mjs` 守住（含可点击光标、悬停高亮与单击切词断言）
   - options / popup 里被 `$()` 取用的 DOM id
   - testkit 相关契约（如 `data-st-ready` 就绪标记）
 - `selection-bubble.spec.mjs` 守着三个历史 bug：贴顶选区气泡被顶出视口（负 top）、跨行选区末尾零宽 rect、气泡命中区太小点不中；外加句子显示方式开关。改 `content/selection/` 或 `content/ui/` 的定位逻辑后这个 spec 必须过。
+- 划词单击/双击交互：`SelectionManager` 记住 `lastPick`（选区文本 + `rangeRect` 定位矩形 + 整段 `getBoundingClientRect` 命中盒）；单击已选中文本时浏览器会在 mousedown 收起选区，用 `lastPick` 恢复「译」浮标；双击选区命中盒内直接 `onOpen(lastPick.text, lastPick.rect)` 开整段选区的面板（不是被双击的单词），并用 `suppressUntil` 屏蔽双击期间的 `selectionchange`/延迟 `mouseup` 防止覆盖；无选区时双击单词直接开该词面板（`auto`/`alt` 触发模式与输入框内不启用）。由 `tests/e2e/select-click.spec.mjs` 守住。
 - `pages.spec.mjs` 守着设置页与弹窗的 DOM 契约（改 id 不同步就会 JS 报错），页面路径是 `chrome-extension://<id>/options/index.html` 与 `/popup/index.html`。
 
 ## 测试环境（机器级，不要在项目中重复安装）

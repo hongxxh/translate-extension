@@ -48,7 +48,7 @@ function appendLookupText(parent: HTMLElement, text: string): void {
     const abbr = part.length <= 3 && (parts[i + 1] || '').startsWith('.');
     if (/\p{Script=Latin}/u.test(part) && !abbr) {
       const span = h('span', 'st-lookup-word', part);
-      span.title = '双击查词';
+      span.title = '单击查词';
       parent.appendChild(span);
     } else {
       parent.appendChild(document.createTextNode(part));
@@ -237,7 +237,7 @@ export class TranslationPanel {
     aiSec.appendChild(this.aiBody);
 
     this.dictSec = h('section', 'st-sec');
-    this.dictSec.addEventListener('dblclick', this.handleDictDblClick);
+    this.dictSec.addEventListener('click', this.handleDictClick);
     body.appendChild(aiSec);
     body.appendChild(this.dictSec);
 
@@ -248,8 +248,8 @@ export class TranslationPanel {
     this.mount.shadow.appendChild(this.card);
   }
 
-  /* 按点击坐标在目标元素内命中单词：Chrome 在 dblclick 派发时选区可能还没设上，
-     Shadow DOM 下 caretRangeFromPoint 也会退回到宿主外部，故用 Range 矩形逐一比对 */
+  /* 按点击坐标在目标元素内命中单词：Shadow DOM 下 caretRangeFromPoint 会退回到宿主外部，
+     故用 Range 矩形逐一比对 */
   private wordAtPoint(e: MouseEvent, target: HTMLElement): string {
     const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
     let node: Node | null;
@@ -269,20 +269,23 @@ export class TranslationPanel {
     return '';
   }
 
-  /* 双击词典区（释义 / 例句）里的某个单词，切换成该词的翻译 */
-  private handleDictDblClick = (e: MouseEvent): void => {
+  /* 单击词典区（释义 / 例句）里的某个英文单词，切换成该词的翻译 */
+  private handleDictClick = (e: MouseEvent): void => {
+    if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target || target.closest('button, a, summary')) return;
     const sel = window.getSelection();
     const raw = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    if (/\s/.test(raw)) return; // 正在框选词典文本时不抢
+    const hit = target.closest('.st-lookup-word') as HTMLElement | null;
     const clean = (s: string): string => s
       .replace(/^[\s"'“”‘’()\[\]{}<>.,;:!?，。！？；：、]+|[\s"'“”‘’()\[\]{}<>.,;:!?，。！？；：、]+$/g, '')
       .trim();
-    const word = clean(clean(raw) || this.wordAtPoint(e, target));
+    // 单击优先取被点中的词，避免页面残留的旧选区盖掉目标词
+    const word = clean(clean(hit ? hit.textContent || '' : '') || clean(raw) || this.wordAtPoint(e, target));
     if (!word || /\s/.test(word) || word.length > 40 || !/[\p{L}\p{N}]/u.test(word)) return;
-    const rect = sel && sel.rangeCount && raw
-      ? sel.getRangeAt(0).getBoundingClientRect()
-      : target.getBoundingClientRect();
+    const rect = hit ? hit.getBoundingClientRect()
+      : (sel && sel.rangeCount && raw ? sel.getRangeAt(0).getBoundingClientRect() : target.getBoundingClientRect());
     this.callbacks.onLookupWord(word, rect);
   };
 
@@ -494,7 +497,7 @@ export class TranslationPanel {
         if (item.example && item.example.en) {
           const ex = h('div', 'st-ex');
           const exEn = h('div', 'st-ex-en');
-          exEn.title = '双击查词';
+          exEn.title = '单击查词';
           appendLookupText(exEn, item.example.en);
           ex.appendChild(exEn);
           if (item.example.zh) ex.appendChild(h('div', 'st-ex-zh', item.example.zh));
@@ -531,7 +534,7 @@ export class TranslationPanel {
         const box = h('div', 'st-sent');
         if (s.en) {
           const en = h('div', 'st-sent-en');
-          en.title = '双击查词';
+          en.title = '单击查词';
           appendLookupText(en, s.en);
           box.appendChild(en);
         }

@@ -14,11 +14,11 @@ export type MessageType =
   | 'settings:get'
   | 'settings:set'
   | 'ai:translate'
+  | 'st:pdf-selection'
   | 'cache:clear'
   | 'open:options'
-  // 下面三条是 background → content 的定向消息
+  // 下面两条是 background → content 的定向消息
   | 'st:open'
-  | 'st:pdf-clipboard'
   | 'st:settings-changed';
 
 export interface MessageMap {
@@ -26,10 +26,10 @@ export interface MessageMap {
   'settings:get': undefined;
   'settings:set': SettingsPatch;
   'ai:translate': TranslateRequest;
+  'st:pdf-selection': undefined;
   'cache:clear': undefined;
   'open:options': undefined;
   'st:open': { text: string };
-  'st:pdf-clipboard': undefined;
   'st:settings-changed': undefined;
 }
 

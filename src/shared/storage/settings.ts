@@ -6,7 +6,6 @@ import type { Settings, SettingsPatch } from '../types';
 export const DEFAULT_SETTINGS: Settings = {
   targetLang: 'zh-CN',
   trigger: 'icon', // icon | auto | alt
-  pdfAutoTranslate: true,
   aiEnabled: true,
   provider: 'chrome-ai',
   fallbackEnabled: true,
@@ -51,6 +50,7 @@ type CredentialGroup = (typeof CREDENTIAL_GROUPS)[number];
 export function mergeSettings(raw: unknown): Settings {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Settings>;
   const out = { ...DEFAULT_SETTINGS, ...s } as Settings;
+  delete (out as unknown as Record<string, unknown>).pdfAutoTranslate; // 旧版「复制即自动翻译」已移除
 
   out.sources = { ...DEFAULT_SETTINGS.sources, ...(s.sources || {}) };
   out.compare = { ...DEFAULT_SETTINGS.compare, ...(s.compare || {}) };

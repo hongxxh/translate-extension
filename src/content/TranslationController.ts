@@ -5,11 +5,11 @@
    - 远程通道 → background 的长连接；本机通道 → 页面上下文直调 */
 import { SelectionManager } from './selection/SelectionManager';
 import { FloatingButton } from './ui/FloatingButton';
-import { HOST_ID } from './ui/shadow-root';
+import { HOST_ID, h, mountHost } from './ui/shadow-root';
 import { TranslationPanel, compareList } from './ui/TranslationPanel';
-import { rangeRect } from './selection/selection-utils';
+import { apply, rangeRect, TIP_BOX } from './selection/selection-utils';
 import { runChromeAi } from './providers/ChromeAiProvider';
-import { fetchSettings, lookup, saveSettings } from '../shared/messaging/client';
+import { fetchSettings, getPdfSelection, lookup, saveSettings } from '../shared/messaging/client';
 import { AI_PORT } from '../shared/messaging/protocol';
 import type { AiPortEvent } from '../shared/messaging/protocol';
 import { applyPatch, mergeSettings } from '../shared/storage/settings';
@@ -35,16 +35,14 @@ export class TranslationController {
   private text = '';
   private rect: DOMRect | null = null;
   private prefer: 'above' | 'below' = 'above';
-  /* Chrome 原生 PDF 预览（PDFium 插件层）不暴露 DOM 选区/选区事件/右键 selectionText，
-     但顶层 application/pdf 壳文档能注入 content script、Shadow DOM 浮层能盖在 PDF 上面，
-     且 clipboardRead + 页面聚焦时 readText() 能读到用户在 PDF 里 ⌘C/Ctrl+C 复制的文字。 */
+  /* Chrome 原生 PDF 预览（PDFium 插件层）不暴露 DOM 选区/选区事件。
+     两条事件驱动入口：① 常驻「译」浮标 → background 按需调 macOS 原生桥接（AXSelectedText /
+     AXBoundsForTextMarkerRange）读当前选区文字与位置；② 右键菜单 selectionText → st:open。
+     不读剪贴板、不轮询、不设快捷键。 */
   private readonly isPdfShell: boolean = window === window.top && document.contentType === 'application/pdf';
-  private pdfTimer = 0;
-  private pdfReading = false;
-  private pdfBaselineReady = false;
-  private pdfClipLast = '';
   private pdfHintHost: HTMLElement | null = null;
   private pdfHintTimer = 0;
+  private pdfBtnHost: HTMLElement | null = null;
   private pdfBackdrop: HTMLElement | null = null;
   private lastOpen: { text: string; at: number } | null = null;
   private generation = 0;
@@ -52,6 +50,7 @@ export class TranslationController {
   /* 后台连接失败后的退避窗口：窗口内不再反复 connect（熔断），
      避免扩展重载/后台未就绪时每次划词都撞一次墙 */
   private bgBrokenUntil = 0;
+  private settingsRefreshTimer = 0;
 
   constructor() {
     this.tip = new FloatingButton((text, rect) => this.openPanel(text, rect));
@@ -95,13 +94,14 @@ export class TranslationController {
     this.selection.destroy();
     this.tip.destroy();
     this.closePanel();
-    if (this.pdfTimer) window.clearInterval(this.pdfTimer);
-    this.pdfTimer = 0;
+    window.clearTimeout(this.settingsRefreshTimer);
+    this.settingsRefreshTimer = 0;
     window.clearTimeout(this.pdfHintTimer);
-    window.removeEventListener('focus', this.resetPdfBaseline);
-    document.removeEventListener('visibilitychange', this.handlePdfVisibility);
     if (this.pdfHintHost) this.pdfHintHost.remove();
     this.pdfHintHost = null;
+    window.removeEventListener('resize', this.positionPdfButton);
+    if (this.pdfBtnHost) this.pdfBtnHost.remove();
+    this.pdfBtnHost = null;
     this.hidePdfBackdrop();
     try {
       chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
@@ -111,77 +111,65 @@ export class TranslationController {
     this.started = false;
   }
 
-  /* --------------------- 原生 PDF 预览：复制即译 --------------------- */
+  /* --------------------- 原生 PDF 预览：AX 选区 / 右键菜单 --------------------- */
 
   private startPdfMode(): void {
     document.documentElement.setAttribute('data-st-pdf', '1');
-    window.addEventListener('focus', this.resetPdfBaseline);
-    document.addEventListener('visibilitychange', this.handlePdfVisibility);
-    this.pdfTimer = window.setInterval(() => void this.pollPdfClipboard(), 600);
     this.showPdfHint();
+    this.showPdfButton();
+    window.addEventListener('resize', this.positionPdfButton);
   }
 
-  private resetPdfBaseline = (): void => {
-    // 切去别的 App 复制了别的东西再切回来：不要把那份外部剪贴板当 PDF 选区弹出来
-    this.pdfBaselineReady = false;
+  /* 常驻「译」浮标：点击时按需通过 macOS 辅助功能桥接读一次当前选区文字与位置；
+     不读剪贴板、不轮询，桥接不可用时给出右键菜单兜底提示。 */
+  private showPdfButton(): void {
+    if (this.pdfBtnHost) return;
+    const mount = mountHost(HOST_ID + '-pdf-btn');
+    const wrap = h('div', 'st-tip-wrap');
+    const btn = h('button', 'st-tip', '译');
+    btn.title = '翻译当前选中的 PDF 文字（macOS 辅助功能读取选区，无需复制）';
+    btn.setAttribute('aria-label', '划词译');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.openPdfSelection();
+    });
+    wrap.appendChild(btn);
+    mount.shadow.appendChild(wrap);
+    this.pdfBtnHost = mount.host;
+    this.positionPdfButton();
+  }
+
+  private positionPdfButton = (): void => {
+    if (!this.pdfBtnHost) return;
+    apply(this.pdfBtnHost, window.innerWidth - TIP_BOX - 8,
+      Math.round(window.innerHeight / 2 - TIP_BOX / 2), TIP_BOX, TIP_BOX);
   };
 
-  private handlePdfVisibility = (): void => {
-    if (document.visibilityState === 'visible') this.pdfBaselineReady = false;
-  };
-
+  /** 无 AX 选区矩形时的兜底位置：PDF 工具栏下方居中 */
   private pdfAnchorRect(): DOMRect {
     const w = Math.min(320, Math.max(120, window.innerWidth - 32));
     return new DOMRect(Math.round(window.innerWidth / 2 - w / 2), 58, w, 4);
   }
 
-  private async pollPdfClipboard(): Promise<void> {
-    if (document.visibilityState !== 'visible' || !document.hasFocus()) {
-      this.pdfBaselineReady = false;
+  private async openPdfSelection(): Promise<void> {
+    const res = await getPdfSelection();
+    if (!res.ok || !res.data || !res.data.text) {
+      const code = res.error || 'NO_SELECTION';
+      const hint = code === 'NO_SELECTION'
+        ? '没有读到选中文字：请先在 PDF 里拖选一段文字，再点右侧「译」浮标。'
+        : code === 'AX_NOT_TRUSTED'
+          ? 'macOS 辅助功能尚未授权：运行 bash tools/install-macos-selection-host.sh 后在「系统设置 → 隐私与安全性 → 辅助功能」勾选桥接程序；也可选中文字后右键翻译。'
+          : '原生选区桥接未就绪：请选中文字后右键点「用「划词译」翻译选中的内容」。';
+      this.showPdfHint(hint);
       return;
     }
-    if (this.pdfReading) return;
-    this.pdfReading = true;
-    try {
-      const raw = await navigator.clipboard.readText();
-      const text = raw.replace(/\r\n?/g, '\n').trim();
-      if (!this.pdfBaselineReady) {
-        this.pdfClipLast = text;
-        this.pdfBaselineReady = true;
-        return;
-      }
-      if (text === this.pdfClipLast) return;
-      this.pdfClipLast = text;
-      if (!this.settings.pdfAutoTranslate) return;
-      const min = this.settings.minLen || 1;
-      if (!text || text.length < min || text.length > 8000) return;
-      if (this.panel && this.text === text) return;
-      this.openPanel(text, this.pdfAnchorRect(), 'below');
-    } catch {
-      // 窗口切换瞬间焦点/权限态变化会拒绝读取，下次 tick 重建基线即可
-      this.pdfBaselineReady = false;
-    } finally {
-      this.pdfReading = false;
+    const r = res.data.rect;
+    if (r && r.width > 0 && r.height > 0 && Number.isFinite(r.x) && Number.isFinite(r.y)) {
+      this.openPanel(res.data.text, new DOMRect(r.x, r.y, r.width, r.height), 'above');
+    } else {
+      this.openPanel(res.data.text, this.pdfAnchorRect(), 'below');
     }
-  }
-
-  /** 快捷键入口（background commands 收到 pdf-translate 后转发 st:pdf-clipboard）：立即翻译剪贴板 */
-  private async openClipboardViaShortcut(): Promise<void> {
-    let text = '';
-    try {
-      text = (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n').trim();
-    } catch {
-      this.showPdfHint('读取剪贴板失败：请确认窗口处于聚焦状态，或按 ⌘C / Ctrl+C 复制后再试。');
-      return;
-    }
-    if (!text) {
-      this.showPdfHint('剪贴板为空：请先在 PDF 预览里选中文字，按 ⌘C（Windows 按 Ctrl+C）复制。');
-      return;
-    }
-    this.pdfClipLast = text;
-    this.pdfBaselineReady = true;
-    const clipped = text.length > 12000 ? text.slice(0, 12000) : text;
-    this.openPanel(clipped, this.isPdfShell ? this.pdfAnchorRect() : new DOMRect(window.innerWidth / 2 - 120, 100, 240, 20), 'below');
   }
 
   private showPdfHint(custom?: string): void {
@@ -192,10 +180,7 @@ export class TranslationController {
     host.id = HOST_ID + '-hint';
     host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;display:block;';
     const shadow = host.attachShadow({ mode: 'open' });
-    const mac = navigator.userAgent.indexOf('Mac') >= 0;
-    const body = custom || (mac
-      ? 'PDF 划词：选中文字后按 ⌘C 复制即自动弹出翻译；也可按 Ctrl+S（或菜单 chrome://extensions/shortcuts 自定义）直接翻译剪贴板。'
-      : 'PDF 划词：选中文字后按 Ctrl+C 复制即自动弹出翻译；也可按 Alt+S 直接翻译剪贴板。');
+    const body = custom || 'PDF 划词：选中文字后点右侧「译」浮标，或右键点「用「划词译」翻译选中的内容」。';
 
     const style = document.createElement('style');
     style.textContent = '.pill{position:fixed;top:64px;right:14px;max-width:360px;box-sizing:border-box;'
@@ -582,6 +567,13 @@ export class TranslationController {
     if (!msg) return;
 
     if (msg.type === 'st:open' && msg.text) {
+      const text = msg.text.trim();
+      if (!text) return;
+      if (this.isPdfShell) {
+        // 原生 PDF 的选区来自右键菜单 selectionText，没有 DOM Range，定位在工具栏下方
+        this.openPanel(text, this.pdfAnchorRect(), 'below');
+        return;
+      }
       const sel = window.getSelection();
       let rect: DOMRect | null = null;
       try {
@@ -592,15 +584,29 @@ export class TranslationController {
       if (!rect) {
         rect = new DOMRect(window.innerWidth / 2 - 100, 120, 200, 20);
       }
-      this.openPanel(msg.text.trim(), rect);
-    }
-
-    if (msg.type === 'st:pdf-clipboard') {
-      void this.openClipboardViaShortcut();
+      this.openPanel(text, rect);
     }
 
     if (msg.type === 'st:settings-changed') {
-      void fetchSettings().then((s) => { if (s) this.settings = s; });
+      this.applySettings();
     }
   };
+
+  /* 只在后台 settings:set 完成后按需通知时读一次设置并刷新已开面板；
+     不在每个标签页常驻 chrome.storage.onChanged（缓存写入等频繁操作都会触发，太耗性能）。 */
+  private applySettings(): void {
+    void fetchSettings().then((s) => {
+      if (!s) return;
+      this.settings = s;
+      if (!this.panel || !this.text || !this.rect) return;
+      const text = this.text;
+      const rect = this.rect;
+      const prefer = this.prefer;
+      window.clearTimeout(this.settingsRefreshTimer);
+      this.settingsRefreshTimer = window.setTimeout(() => {
+        this.settingsRefreshTimer = 0;
+        if (this.panel && this.text === text) this.openPanel(text, rect, prefer);
+      }, 180);
+    });
+  }
 }

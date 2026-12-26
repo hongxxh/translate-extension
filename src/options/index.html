@@ -328,10 +328,8 @@
     <div class="field">
       <label>PDF 预览页</label>
       <div class="ctrl">
-        <label class="chk" style="margin-bottom:6px"><input type="checkbox" id="pdfAutoTranslate">在 Chrome 原生 PDF 预览中，选中文字复制（⌘C / Ctrl+C）后自动翻译</label>
         <div class="hint">
-          Chrome 原生 PDF 查看器不向扩展开放文字选区，无法鼠标一划就自动弹出。开启后，保持 PDF 标签页聚焦并复制选中文本，扩展会在 PDF 页面上直接弹出面板；关闭面板后复制新内容才会再次弹出。<br>
-          也可手动复制后按快捷键立即翻译（默认 Mac 为 <code>Ctrl+S</code>、Windows/Linux 为 <code>Alt+S</code>，可在 <code>chrome://extensions/shortcuts</code> 修改）。
+          Chrome 原生 PDF 的文字在内部 PDFium 插件层，不向页面脚本暴露 DOM 选区，因此无法「选中即弹气泡」，也不读取剪贴板或使用快捷键。在 PDF 里选中文字后，<strong>点右侧常驻「译」浮标</strong>（macOS 通过辅助功能 API 读当前选区文字与位置），或<strong>右键点「用「划词译」翻译选中的内容」</strong>即可弹出翻译浮窗，均不需要复制。macOS 首次使用常驻浮标需运行 <code>bash tools/install-macos-selection-host.sh</code> 并在「系统设置 → 隐私与安全性 → 辅助功能」勾选桥接程序；未安装或未授权时仍可用右键菜单。
         </div>
       </div>
     </div>
