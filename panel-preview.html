@@ -167,16 +167,17 @@ details[open] > summary .st-src-n::before { transform: rotate(90deg); }
 }
 .st-tip {
   display: flex; align-items: center; justify-content: center; width: 28px; height: 28px;
-  border-radius: 9px; background: linear-gradient(180deg, #B8E7FA, #62C4E8);
-  color: #06203E; cursor: pointer;
+  border-radius: 9px; background: #FDF8EE; cursor: pointer;
   box-shadow: 0 2px 8px rgba(6,60,120,.38), inset 0 0 0 1px rgba(255,255,255,.55);
-  border: 0; padding: 0;
-  font-size: 14px; font-weight: 600; line-height: 1; user-select: none;
-  text-shadow: 0 1px 0 rgba(255,255,255,.55);
-  transition: transform .12s ease, box-shadow .12s ease;
+  border: 0; padding: 0; user-select: none;
+  transition: transform .12s ease, box-shadow .12s ease, filter .12s ease;
+}
+.st-tip-logo {
+  display: block; width: 100%; height: 100%; border-radius: inherit;
+  object-fit: cover; pointer-events: none;
 }
 .st-tip:hover, .st-tip:focus-visible {
-  transform: scale(1.1); background: linear-gradient(180deg, #A5DFF8, #4FB6E2);
+  transform: scale(1.1); filter: brightness(1.04);
   box-shadow: 0 4px 14px rgba(6,60,120,.45), inset 0 0 0 1px rgba(255,255,255,.7);
 }
 .st-tip:active { transform: scale(.94); }

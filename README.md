@@ -167,13 +167,15 @@ selecttrans/
 
 ## LOGO
 
-重出图标：
+原始字标为根目录的 `logo.png`（水彩笔端卷草「R」，2048×2048）；扩展图标由它裁切缩放生成到 `src/icons/icon16.png`、`icon32.png`、`icon48.png`、`icon128.png`。
+
+换图后重出图标：
 
 ```bash
 python3 tools/gen-icons.py
 ```
 
-需要 Pillow：`pip install Pillow`。Snell Roundhand 仅在 macOS 上可用，其他平台需自备同款字体并改脚本里的 `SN` 路径。
+需要 Pillow：`pip install Pillow`。若新图的留白或构图不同，调整脚本里的 `CROP` 比例。
 
 ## 已知边界
 
@@ -188,7 +190,6 @@ python3 tools/gen-icons.py
 - **LibreTranslate 的源语言是启发式的**：匿名实例通常关闭了 `auto` 检测，代码按「含中日韩文字 → zh，否则 en」给源语言。混合语种长文可能误判，自建实例可自行调整。
 - 有道 `jsonapi` / 有道 `suggest`、`freedictionaryapi.com`、`dictionaryapi.dev` 均为免密钥公开接口，实测可用但无 SLA；任一路失效只会少一块释义，其余来源与跳转链接照常显示。
 - Cambridge 官网返回 520（Cloudflare 拦截脚本抓取），因此以官网跳转方式提供，不做页面抓取。
-- **天青与亮绿亮度接近，LOGO 靠重影提供对比**：天青 `#B8E7FA`（亮度约 228）与亮绿底板 `#3DFF9E`（约 186）的亮度只差 40 左右，单靠颜色分不开。当前方案是让深墨重影（亮度约 30）承担边缘对比 —— 这也是「重影式重叠」本身的效果。若想让 S 自身更跳，把底板压暗（如 `#22C55E → #05803A`）即可，生成器里改 `PLATE_T/PLATE_B` 两个常量。
 
 ## 测试
 

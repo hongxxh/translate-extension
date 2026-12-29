@@ -17,7 +17,11 @@ const tipBox = (page) => page.evaluate(() => {
   const btn = host.shadowRoot.querySelector('.st-tip');
   if (!btn) return null;
   const r = btn.getBoundingClientRect();
-  return { x: r.x, y: r.y, w: r.width, h: r.height, text: btn.textContent };
+  const img = btn.querySelector('img.st-tip-logo');
+  return { x: r.x, y: r.y, w: r.width, h: r.height,
+    text: btn.textContent,
+    logo: !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0,
+    alt: img ? img.alt : '' };
 });
 
 const panelWord = (page) => page.evaluate(() => {
@@ -70,13 +74,14 @@ export default async function (t) {
   await page.mouse.move(r.to.x, r.to.y, { steps: 12 });
   await page.mouse.up();
   const tip = await waitFor(() => tipBox(page), { timeout: 4000, message: '拖选后浮标出现' });
-  expect.equal(tip.text, '译', '浮标上写着「译」');
+  expect.truthy(tip.logo, '浮标显示水彩 logo');
+  expect.equal(tip.alt, '译', '浮标保留「译」无障碍标签');
   log('场景 1 · 拖选后出现浮标');
 
   // 单击选区内部 → 浮标仍在（浏览器会收起选区，浮标用记住的选区恢复）
   await page.mouse.click(r.middle.x, r.middle.y);
   const tip2 = await waitFor(() => tipBox(page), { timeout: 4000, message: '单击选区后浮标出现' });
-  expect.equal(tip2.text, '译', '单击后浮标上写着「译」');
+  expect.truthy(tip2.logo, '单击后浮标仍显示水彩 logo');
   log('场景 2 · 单击选区显示浮标');
 
   // 双击选区内部 → 直接打开整段选区的面板，而不是被双击的单词

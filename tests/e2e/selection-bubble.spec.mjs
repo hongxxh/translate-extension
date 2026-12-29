@@ -34,7 +34,11 @@ async function tipBox(page) {
     const btn = host.shadowRoot.querySelector('.st-tip');
     if (!btn) return null;
     const r = btn.getBoundingClientRect();
-    return { x: r.x, y: r.y, w: r.width, h: r.height, text: btn.textContent };
+    const img = btn.querySelector('img.st-tip-logo');
+    return { x: r.x, y: r.y, w: r.width, h: r.height,
+      text: btn.textContent,
+      logo: !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0,
+      alt: img ? img.alt : '' };
   });
 }
 
@@ -98,7 +102,8 @@ export default async function (t) {
     await page.mouse.up();
 
     const tip = await waitFor(() => tipBox(page), { timeout: 4000, message: '顶部选区的气泡出现' });
-    expect.equal(tip.text, '译', '气泡上写着「译」');
+    expect.truthy(tip.logo, '气泡显示水彩 logo');
+    expect.equal(tip.alt, '译', '气泡保留「译」无障碍标签');
     expect.truthy(tip.y >= 0, `气泡必须在视口内（y=${tip.y}）`);
     expect.truthy(tip.y + tip.h <= 900, '气泡不能跑到视口下方');
     expect.truthy(tip.w >= 24, '按钮本体不小于 24px');
@@ -238,7 +243,7 @@ export default async function (t) {
       s.addRange(range);
     }, selector);
     const tip = await waitFor(() => tipBox(frame), { timeout: 4000, message: `${selector} 的气泡出现` });
-    expect.equal(tip.text, '译', `${frame.url()} 的气泡上写着「译」`);
+    expect.truthy(tip.logo, `${frame.url()} 的气泡显示水彩 logo`);
     return tip;
   };
 

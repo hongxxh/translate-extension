@@ -6,6 +6,7 @@
 import { h, mountHost, TIP_HOST_ID } from './shadow-root';
 import type { Mount } from './shadow-root';
 import { placeTip, TIP_BOX } from '../selection/selection-utils';
+import tipLogo from '../../icons/icon48.png';
 
 const HIDE_DELAY = 260;
 
@@ -29,7 +30,13 @@ export class FloatingButton {
     this.hide();
     const mount = mountHost(TIP_HOST_ID);
     const wrap = h('div', 'st-tip-wrap');
-    const btn = h('button', 'st-tip', '译');
+    const btn = h('button', 'st-tip');
+    const img = document.createElement('img');
+    img.className = 'st-tip-logo';
+    img.src = tipLogo;
+    img.alt = '译';
+    img.draggable = false;
+    btn.appendChild(img);
     btn.title = '查询「' + text.slice(0, 20) + '」';
     btn.setAttribute('aria-label', '划词译');
 

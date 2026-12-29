@@ -45,7 +45,7 @@ const BASE = {
   format: 'iife',
   platform: 'browser',
   target: ['chrome120'],
-  loader: { '.css': 'text' },
+  loader: { '.css': 'text', '.png': 'dataurl' },
   charset: 'utf8',
   legalComments: 'none',
   logLevel: 'info',

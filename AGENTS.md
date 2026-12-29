@@ -55,7 +55,7 @@ src/
 │   ├── ui/
 │   │   ├── shadow-root.ts        # HOST_ID / TIP_HOST_ID / mountHost / h / svgIcon / isOwnHost
 │   │   ├── styles.css            # 面板与气泡样式（构建时以 text loader 内联进 content/index.js）
-│   │   ├── FloatingButton.ts     # 气泡「译」按钮（46px 命中区，pointerdown 触发）
+│   │   ├── FloatingButton.ts     # 气泡水彩 logo 按钮（46px 命中区，pointerdown 触发）
 │   │   └── TranslationPanel.ts   # 面板构建与渲染、compareList、列对象
 │   └── providers/
 │       └── ChromeAiProvider.ts   # 本机 Gemini Nano（runChromeAi，仅页面上下文可用）
@@ -87,6 +87,7 @@ MV3 v2.3.0。`permissions`: `storage`、`contextMenus`（**不再申请 `clipboa
 - **原生 PDF 预览模式（无轮询、无剪贴板、无快捷键、无常驻浮标）**：`isPdfShell = window===window.top && document.contentType==='application/pdf'`。进入时在 `<html>` 上标 `data-st-pdf="1"`，展示操作提示条；`onRuntimeMessage` 收到 `st:open`（来自右键菜单 `info.selectionText`）后用 `openPanel(text, pdfAnchorRect(), 'below')` 弹面板。`TranslationPanel.open(rect, prefer)` 的 `prefer` 默认 `'above'`，PDF 模式传 `'below'` 避开顶部工具栏。
 - **PDF 页关闭面板**：PDFium 插件吞掉其区域内的 `mousedown`，普通网页的 `onOutsideDown` 在 PDF 页失效。故 `isPdfShell` 下 `openPanel` 会挂 `showPdfBackdrop()`（`st-root-host-backdrop`，`data-st-pdf-backdrop="1"`，`z-index:2147483646` 比面板低 1、`top:52px` 不挡 PDF 工具栏），`pointerdown` 即 `closePanel()`；`closePanel()` 里 `hidePdfBackdrop()` 撤掉遮罩恢复 PDF 交互。关闭按钮 `.st-close` 用 `pointerdown` 触发（不等可能被抢走的 `click`），`styles.css` 里 `::before{inset:-11px}` 把命中区从 22px 扩大到 44px。
 - 定位：`place`（面板，above 优先）/ `placeTip`（气泡，右下优先逐边翻转）；`clamp` **无条件**把浮层夹在视口内。
+- 气泡 logo：`FloatingButton` 用 `src/icons/icon48.png`（由根目录 `logo.png` 生成）以 esbuild `dataurl` loader 内联成 `.st-tip-logo` 图片，`img.alt='译'` 保留无障碍标签；按钮仍是 28px 本体 + 46px 命中区，样式由 `styles.css` 的 `.st-tip` / `.st-tip-logo` 控制。
 - 选区：`rangeRect` **倒着找第一个有面积的 rect**（跨行选区末尾常是零宽的）；`readSelection` 处理 INPUT/TEXTAREA 的 `selectionStart/End`。
 - 面板 `TranslationPanel` 的构造参数是 `getSettings: () => Settings`——设置要「活读」，开关改完设置后标签才能同步刷新。
 - **options 改设置无需刷新网页（按需通知，不常驻 storage 监听）**：background 在 `settings:set` 落盘后 120ms 防抖，向所有标签页发一次 `st:settings-changed`；content 侧 `TranslationController.applySettings` 收到后读一次设置并更新 `this.settings`（`SelectionManager` / `startAi` / 面板都活读），面板正开着时再 180ms 防抖后 `openPanel` 重建一次，让词典来源、通道、AI 开关等立刻生效。刻意不在每个标签页常驻 `chrome.storage.onChanged`（缓存写入等频繁操作都会触发，太耗性能）。由 `tests/e2e/settings-live.spec.mjs` 守住（options 改 trigger/aiEnabled → 已打开网页不刷新即生效）。
@@ -133,7 +134,7 @@ testkit run tests/e2e/selection-bubble.spec.mjs tests/e2e/pages.spec.mjs tests/e
   - options / popup 里被 `$()` 取用的 DOM id
   - testkit 相关契约（如 `data-st-ready` 就绪标记）
 - `selection-bubble.spec.mjs` 守着三个历史 bug：贴顶选区气泡被顶出视口（负 top）、跨行选区末尾零宽 rect、气泡命中区太小点不中；外加句子显示方式开关。改 `content/selection/` 或 `content/ui/` 的定位逻辑后这个 spec 必须过。
-- 划词单击/双击交互：`SelectionManager` 记住 `lastPick`（选区文本 + `rangeRect` 定位矩形 + 整段 `getBoundingClientRect` 命中盒）；单击已选中文本时浏览器会在 mousedown 收起选区，用 `lastPick` 恢复「译」浮标；双击选区命中盒内直接 `onOpen(lastPick.text, lastPick.rect)` 开整段选区的面板（不是被双击的单词），并用 `suppressUntil` 屏蔽双击期间的 `selectionchange`/延迟 `mouseup` 防止覆盖；无选区时双击单词直接开该词面板（`auto`/`alt` 触发模式与输入框内不启用）。由 `tests/e2e/select-click.spec.mjs` 守住。
+- 划词单击/双击交互：`SelectionManager` 记住 `lastPick`（选区文本 + `rangeRect` 定位矩形 + 整段 `getBoundingClientRect` 命中盒）；单击已选中文本时浏览器会在 mousedown 收起选区，用 `lastPick` 恢复 logo 浮标；双击选区命中盒内直接 `onOpen(lastPick.text, lastPick.rect)` 开整段选区的面板（不是被双击的单词），并用 `suppressUntil` 屏蔽双击期间的 `selectionchange`/延迟 `mouseup` 防止覆盖；无选区时双击单词直接开该词面板（`auto`/`alt` 触发模式与输入框内不启用）。由 `tests/e2e/select-click.spec.mjs` 守住。
 - `pages.spec.mjs` 守着设置页与弹窗的 DOM 契约（改 id 不同步就会 JS 报错），页面路径是 `chrome-extension://<id>/options/index.html` 与 `/popup/index.html`。
 
 ## 测试环境（机器级，不要在项目中重复安装）

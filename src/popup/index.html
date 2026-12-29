@@ -10,25 +10,11 @@
     font-size: 13px; color: #1F2329; background: #fff; line-height: 1.6;
   }
   header { display: flex; align-items: center; gap: 8px; padding: 13px 16px; border-bottom: 1px solid #F0F1F4; }
-  /* LOGO：亮绿底板 + 天青色 Snell Roundhand 花体 S + 水平 180° 横转 + 重影式重叠 */
+  /* LOGO：水彩字标 logo.png（由 src/icons/icon48.png 缩放显示） */
   .logo {
     width: 22px; height: 22px; border-radius: 6px; flex: 0 0 auto;
-    background: linear-gradient(180deg, #3DFF9E, #00C853);
-    display: flex; align-items: center; justify-content: center;
-    font-family: "Snell Roundhand", "Segoe Script", "Brush Script MT", "Apple Chancery", cursive;
-    font-weight: 700; font-size: 19px; line-height: 1; color: #B8E7FA;
-    transform: scaleX(-1);                       /* 水平 180° 横转 */
-    animation: st-jitter 2.6s infinite steps(1, end);
+    object-fit: cover;
   }
-  /* 重影：白色偏左上 + 深墨偏右下，构成色差抖动 */
-  @keyframes st-jitter {
-    0%, 86%   { text-shadow: -1px -1px 0 rgba(255,255,255,.8), 1px 1px 0 rgba(6,32,62,.9);   transform: scaleX(-1) translate(0, 0); }
-    88%, 90%  { text-shadow: -2px 0 0 rgba(255,255,255,.8),    2px 0 0 rgba(6,32,62,.9);     transform: scaleX(-1) translate(0, -1px); }
-    92%, 94%  { text-shadow: 0 -2px 0 rgba(255,255,255,.8),    0 2px 0 rgba(6,32,62,.9);     transform: scaleX(-1) translate(1px, 0); }
-    96%, 97%  { text-shadow: -2px -2px 0 rgba(255,255,255,.8), 2px 2px 0 rgba(6,32,62,.9);   transform: scaleX(-1) translate(-1px, 1px); }
-    98%, 100% { text-shadow: -1px -1px 0 rgba(255,255,255,.8), 1px 1px 0 rgba(6,32,62,.9);   transform: scaleX(-1) translate(0, 0); }
-  }
-  @media (prefers-reduced-motion: reduce) { .logo { animation: none; } }
   .name { font-size: 13.5px; font-weight: 600; }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: #C6CBD3; margin-left: auto; }
   .dot.on { background: #1D9E75; }
@@ -62,7 +48,7 @@
 </head>
 <body>
 <header>
-  <div class="logo">S</div>
+  <img class="logo" src="../icons/icon48.png" alt="划词译">
   <div class="name">划词译</div>
   <div class="dot" id="statusDot"></div>
 </header>

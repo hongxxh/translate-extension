@@ -46,6 +46,11 @@ export default async function (t) {
       sentPick: Array.from(document.querySelectorAll('#sentPick input')).map((i) => i.type + ':' + i.value),
       cards: ids.filter((i) => /Card$/.test(i))
         .map((i) => i + '=' + (document.getElementById(i).hidden ? 'hidden' : 'shown')),
+      logo: (() => {
+        const el = document.querySelector('.logo');
+        return el ? { tag: el.tagName, src: el.getAttribute('src'),
+          ok: el.tagName === 'IMG' && el.complete && el.naturalWidth > 0 } : null;
+      })(),
     };
   });
   expect.equal(optInfo.missing.length, 0, '设置页缺少控件：' + optInfo.missing.join(', '));
@@ -60,6 +65,8 @@ export default async function (t) {
   expect.equal(optInfo.cmpPick.length, 8, '并列勾选 8 项：' + optInfo.cmpPick.join('/'));
   expect.truthy(optInfo.cmpPick.indexOf('libre') >= 0, 'LibreTranslate 可勾进并排');
   expect.truthy(optInfo.providers.indexOf('workbuddy') >= 0, 'WorkBuddy 本机桥接通道在列');
+  expect.truthy(optInfo.logo && optInfo.logo.ok && optInfo.logo.src === '../icons/icon48.png',
+    '设置页标题 logo 为水彩字标图片');
   log('卡片显隐：' + optInfo.cards.join(' '));
 
   /* 主通道下拉与所选通道凭据卡紧挨着：位于当前激活卡片内部，切换时跟随移动 */
@@ -117,13 +124,20 @@ export default async function (t) {
   await waitFor(() => pop.evaluate(() => !!document.getElementById('provider')),
     { timeout: 5000, message: '弹窗加载' });
 
-  const popInfo = await pop.evaluate(() => ({
-    providers: Array.from(document.getElementById('provider').options).map((o) => o.value),
-    note: document.getElementById('authNote').textContent.trim(),
-    box: document.getElementById('authBox').textContent.trim(),
-  }));
+  const popInfo = await pop.evaluate(() => {
+    const logo = document.querySelector('.logo');
+    return {
+      providers: Array.from(document.getElementById('provider').options).map((o) => o.value),
+      note: document.getElementById('authNote').textContent.trim(),
+      box: document.getElementById('authBox').textContent.trim(),
+      logo: logo ? { tag: logo.tagName, src: logo.getAttribute('src'),
+        ok: logo.tagName === 'IMG' && logo.complete && logo.naturalWidth > 0 } : null,
+    };
+  });
   expect.equal(popInfo.providers.length, 8, '弹窗通道 8 项：' + popInfo.providers.join('/'));
   expect.truthy(popInfo.box.length > 0, '授权区有内容：' + popInfo.box);
+  expect.truthy(popInfo.logo && popInfo.logo.ok && popInfo.logo.src === '../icons/icon48.png',
+    '弹窗标题 logo 为水彩字标图片');
   log('弹窗提示：' + popInfo.note);
 
   await waitFor(() => errors.length >= 0, { timeout: 200 });
